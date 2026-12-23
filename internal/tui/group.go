@@ -7,12 +7,9 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"slices"
-	"sort"
 	"strings"
 
 	"github.com/DockSeed/little-watchdog/internal/config"
-	"github.com/DockSeed/little-watchdog/internal/state"
 )
 
 // hostOf is the host in a check target (URL, host:port or a bare host), lower case,
@@ -65,36 +62,4 @@ func hostsOf(cfg *config.Config) map[string]string {
 		}
 	}
 	return hs
-}
-
-// serviceRows lays out the services: checks alone on their host (or without one) first,
-// in the usual order, then each host with two or more checks under its name.
-// Nothing here depends on a result, so no row moves when a state changes.
-func serviceRows(part []state.Entry, hosts map[string]string, rows []srow, ents []state.Entry) ([]srow, []state.Entry) {
-	n := map[string]int{}
-	for _, e := range part {
-		if h := hosts[e.ID]; h != "" {
-			n[h]++
-		}
-	}
-	var multi []string
-	for _, e := range part {
-		if h := hosts[e.ID]; n[h] < 2 {
-			rows = append(rows, srow{ent: len(ents)})
-			ents = append(ents, e)
-		} else if !slices.Contains(multi, h) {
-			multi = append(multi, h)
-		}
-	}
-	sort.SliceStable(multi, func(i, j int) bool { return hostLess(multi[i], multi[j]) })
-	for _, h := range multi {
-		rows = append(rows, srow{hdr: h, host: true})
-		for _, e := range part {
-			if hosts[e.ID] == h {
-				rows = append(rows, srow{ent: len(ents)})
-				ents = append(ents, e)
-			}
-		}
-	}
-	return rows, ents
 }

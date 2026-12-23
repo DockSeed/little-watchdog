@@ -5,14 +5,13 @@ package tui
 
 import (
 	"fmt"
-	"os"
+	"strconv"
 	"strings"
 
-	"github.com/DockSeed/little-watchdog/internal/checks"
 	"github.com/DockSeed/little-watchdog/internal/config"
 )
 
-// sysCheck is one own-host check as the System checks screen lists it, on or off.
+// sysCheck is one own-host check with its limit, on or off.
 type sysCheck struct {
 	name, typ string
 	key       string // config key of the limit; 0 = off
@@ -22,7 +21,7 @@ type sysCheck struct {
 	limit     string
 }
 
-// sysChecks lists the four own-host checks with their limits; off checks stay in the list.
+// sysChecks lists the four own-host checks with their limits.
 func sysChecks(c *config.Config) []sysCheck {
 	d := config.Defaults()
 	mk := func(name, typ, key string, def, v float64, f string, a ...any) sysCheck {
@@ -44,65 +43,8 @@ func sysChecks(c *config.Config) []sysCheck {
 	return rows
 }
 
-func (m *model) sysList() {
-	m.ccur, m.sysNote = 0, ""
-	if m.snap.cfg == nil {
-		m.flow, m.scr, m.dk, m.lines = "System checks", scBlank, dResult, []string{"Config is invalid: " + m.snap.cfgErr}
-		return
-	}
-	m.scr = scSys
-}
-
-func (m *model) sysKey(k Key) {
-	m.sysNote = ""
-	if m.snap.cfg == nil {
-		m.scr = scMenu
-		return
-	}
-	rows := sysChecks(m.snap.cfg)
-	m.ccur = move(k, m.ccur, len(rows))
-	s := rows[m.ccur]
-	switch {
-	case isBack(k):
-		m.scr = scMenu
-	case k.Code == Enter:
-		m.sysForm(s)
-	case k.Code == Rune && k.R == ' ':
-		tmp := m.file.Clone()
-		v := "0"
-		if !s.on {
-			v = fmt.Sprintf("%g", s.def)
-			if s.cur > 0 {
-				v = fmt.Sprintf("%g", s.cur) // only the paths were missing: keep the limit
-			}
-			if s.typ == "disk" && len(m.snap.cfg.DiskPaths) == 0 {
-				tmp.Put("DISK_PATHS", "/")
-			}
-		}
-		tmp.Put(s.key, v)
-		m.sysSave(tmp, s.name+map[bool]string{true: " is on.", false: " is off."}[!s.on])
-	}
-}
-
-// sysSave writes tmp and stays on the list; only a problem opens a dialog.
-func (m *model) sysSave(tmp *config.File, note string) {
-	if _, err := config.Parse(strings.NewReader(tmp.Text())); err != nil {
-		m.sysNote = "Not saved: " + err.Error()
-		return
-	}
-	if err := tmp.Save(); err != nil {
-		m.flow, m.scr, m.dk, m.lines = "System checks", scBlank, dResult, []string{fmt.Sprintf("Cannot write %s: %v", tmp.Path, err)}
-		if os.IsPermission(err) {
-			m.lines = append(m.lines, needGroup())
-		}
-		return
-	}
-	m.file = tmp
-	m.refresh()
-	m.sysNote = note + " little-wd applies it within one interval."
-}
-
-// sysForm edits the limit of s; the CPU also has its averaging window.
+// sysForm edits one own-host check: on or off, its limit (the CPU also has its averaging
+// window). This mask is the one way to switch such a check on or off.
 func (m *model) sysForm(s sysCheck) {
 	c := m.snap.cfg
 	d := config.Defaults()
@@ -112,38 +54,52 @@ func (m *model) sysForm(s sysCheck) {
 		}
 		return fmt.Sprintf("%g", v)
 	}
-	var spec kindSpec
-	var keys []string
-	var vals []string
+	var labels, hints, vals, keys []string
 	switch s.typ {
 	case "cpu":
-		w := c.CPUWindow
-		spec = kindSpec{labels: []string{"Percent", "Window"}, hints: []string{"Alarm when the CPU average is above this percent (0 = off).", "Average over this long, for example 15m. At least INTERVAL."}}
-		keys, vals = []string{"CPU_MAX_PCT", "CPU_WINDOW"}, []string{val(c.CPUMaxPct, d.CPUMaxPct), every(w)}
+		labels, hints = []string{"Percent", "Window"}, []string{"Alarm when the CPU average is above this percent.", "Average over this long, for example 15m. At least INTERVAL."}
+		keys, vals = []string{"CPU_MAX_PCT", "CPU_WINDOW"}, []string{val(c.CPUMaxPct, d.CPUMaxPct), every(c.CPUWindow)}
 	case "mem":
-		spec = kindSpec{labels: []string{"Percent"}, hints: []string{"Alarm when less than this percent of memory is available (0 = off)."}}
+		labels, hints = []string{"Percent"}, []string{"Alarm when less than this percent of memory is available."}
 		keys, vals = []string{"MEM_MIN_AVAIL_PCT"}, []string{val(c.MemMinAvail, d.MemMinAvail)}
 	case "disk":
-		spec = kindSpec{labels: []string{"Percent"}, hints: []string{"Alarm when less than this percent is free on any watched disk (0 = off)."}}
+		labels, hints = []string{"Percent"}, []string{"Alarm when less than this percent is free on any watched disk."}
 		keys, vals = []string{"DISK_MIN_FREE_PCT"}, []string{val(c.DiskMinFree, d.DiskMinFree)}
 	default:
-		spec = kindSpec{labels: []string{"Degrees C", "Sensor"}, hints: []string{"Alarm when the temperature is above this (0 = off).",
-			"Optional: a temperature file under /sys. Empty = the hottest sensor."}}
+		labels, hints = []string{"Degrees C", "Sensor"}, []string{"Alarm when the temperature is above this.", "Optional: a temperature file under /sys. Empty = the hottest sensor."}
 		keys, vals = []string{"TEMP_MAX_C", "TEMP_SENSOR"}, []string{val(c.TempMaxC, d.TempMaxC), c.TempSensor}
 	}
-	spec.name = s.name
-	f := m.newForm("System checks: "+s.name, []kindSpec{spec}, []string{"Save", "Cancel"}, func(f *form) string {
+	spec := kindSpec{
+		labels: append([]string{"Check"}, labels...),
+		hints:  append([]string{"on: alarm when the limit is crossed. off: the check does not run and sends no alarms. Left/Right or Space chooses."}, hints...),
+		opts:   append([][]string{{"on", "off"}}, make([][]string, len(labels))...),
+	}
+	f := m.newForm(s.name, spec, []string{"Save", "Cancel"}, func(f *form) string {
 		tmp := m.file.Clone()
+		if f.vals[0] == "off" {
+			tmp.Put(keys[0], "0")
+			m.flow = "Edit check"
+			m.commit(tmp, s.name+" is off.")
+			return ""
+		}
 		for i, k := range keys {
-			v := strings.TrimSpace(f.vals[i])
+			v := strings.TrimSpace(f.vals[i+1])
 			if k == "TEMP_SENSOR" {
 				tmp.Set(k, v) // empty = the hottest sensor
 				continue
 			}
 			if v == "" {
-				return spec.labels[i] + ": enter a value"
+				return labels[i] + ": enter a value"
+			}
+			if i == 0 {
+				if x, err := strconv.ParseFloat(v, 64); err == nil && x <= 0 {
+					return labels[0] + ": above 0, or choose Check: off"
+				}
 			}
 			tmp.Put(k, v)
+		}
+		if s.typ == "disk" && len(c.DiskPaths) == 0 {
+			tmp.Put("DISK_PATHS", "/") // a limit without a disk to watch checks nothing
 		}
 		if _, err := config.Parse(strings.NewReader(tmp.Text())); err != nil {
 			return err.Error()
@@ -151,61 +107,76 @@ func (m *model) sysForm(s sysCheck) {
 		m.commit(tmp, s.name+" limit saved.")
 		return ""
 	})
-	copy(f.vals, vals)
-	f.note = "0 turns the check off."
+	m.flow = "Edit check"
+	f.vals[0] = map[bool]string{true: "on", false: "off"}[s.on]
+	copy(f.vals[1:], vals)
+	f.skip = func(i int) bool { return i > 0 && f.vals[0] == "off" }
 }
 
-func (m *model) drawSys(fr *frame) string {
+// machineForm is Add check > This machine: the four own-host checks on or off, and the disks.
+// The limits stay with e on the check. The probe is not needed: the daemon reads /proc itself.
+func (m *model) machineForm() *form {
 	c := m.snap.cfg
 	if c == nil {
-		fr.put(0, 2, "Config is invalid: "+m.snap.cfgErr, sBg)
+		m.flow, m.dk, m.lines = "Add check", dResult, []string{"Config is invalid: " + m.snap.cfgErr}
+		return nil
+	}
+	d := config.Defaults()
+	scs := sysChecks(c)
+	onOff := []string{"on", "off"}
+	paths := m.raw("DISK_PATHS", strings.Join(c.DiskPaths, ","))
+	spec := kindSpec{
+		labels: []string{"CPU", "Memory", "Disk", "Temperature", "Disk paths"},
+		hints: []string{
+			"Alarm when the CPU average stays above the limit. Left/Right or Space chooses; e on the check changes the limit.",
+			"Alarm when too little memory is available.",
+			"Alarm when too little space is free on a disk listed under Disk paths.",
+			"Alarm when the machine gets too hot. Needs a temperature sensor.",
+			"Mount points to watch, with commas: /,/data. Mount points only, not plain folders.",
+		},
+		opts: [][]string{onOff, onOff, onOff, onOff, nil},
+	}
+	defs := []float64{d.CPUMaxPct, d.MemMinAvail, d.DiskMinFree, d.TempMaxC}
+	f := m.newForm("This machine", spec, []string{"Save", "Cancel"}, func(f *form) string {
+		tmp := m.file.Clone()
+		var on []string
+		for i, sc := range scs {
+			want := f.vals[i] == "on"
+			switch {
+			case want && !sc.on && sc.typ != "disk":
+				tmp.Put(sc.key, fmt.Sprintf("%g", defs[i]))
+			case want && sc.typ == "disk" && sc.cur <= 0:
+				tmp.Put(sc.key, fmt.Sprintf("%g", defs[i]))
+			case !want && sc.cur > 0:
+				tmp.Put(sc.key, "0")
+			}
+			if want {
+				on = append(on, sc.name)
+			}
+		}
+		p := strings.TrimSpace(f.vals[4])
+		if f.vals[2] == "on" && p == "" {
+			return "Disk paths: type a mount point, for example /, or choose Disk: off"
+		}
+		if p != paths {
+			tmp.Put("DISK_PATHS", p)
+		}
+		if _, err := config.Parse(strings.NewReader(tmp.Text())); err != nil {
+			return err.Error()
+		}
+		what := "none"
+		if len(on) > 0 {
+			what = strings.Join(on, ", ")
+		}
+		m.lines = nil
+		m.afterAdd(m.commit(tmp, "This machine: "+what+" on."))
 		return ""
-	}
-	rows := sysChecks(c)
-	m.ccur = min(m.ccur, len(rows)-1)
-	nw := nameWidth(fr, func(yield func(string)) {
-		for _, s := range rows {
-			yield(s.name)
-		}
 	})
-	fr.heads(0, []int{colMark, colName, colName + nw}, []string{"State", "Check", "Alarm"})
-	for i, s := range rows {
-		i := i + 1
-		mk, ms, ts := "", sBg, sBg
-		switch {
-		case !s.on:
-			mk, ms, ts = "", sRowDim, sRowDim
-		default:
-			seen := false
-			for _, e := range m.snap.es {
-				if e.Type == s.typ {
-					if mk == "" || e.Reported == checks.FAIL {
-						mk, ms = m.markOf(e)
-					}
-					seen = true
-				}
-			}
-			if !seen && s.typ == "temp" && len(m.snap.es) > 0 {
-				s.limit += " (not running: no sensor?)"
-			}
-		}
-		if i-1 == m.ccur {
-			ms = sFocus
-			ts = sFocus
-			if !s.on {
-				ts = sFocusDim
-			}
-			fr.row(i, ts)
-			if !s.on {
-				ms = ts
-			}
-		}
-		fr.put(i, colMark, mk, ms)
-		fr.put(i, colName, fit(s.name, nw-1), ts)
-		fr.put(i, colName+nw, s.limit, ts)
+	m.flow = "Add check"
+	for i, sc := range scs {
+		f.vals[i] = map[bool]string{true: "on", false: "off"}[sc.on]
 	}
-	if m.sysNote != "" {
-		return m.sysNote
-	}
-	return "Space turns a check on or off. A check that is off sends no alarms."
+	f.vals[4] = paths
+	f.skip = func(i int) bool { return i == 4 && f.vals[2] == "off" }
+	return f
 }

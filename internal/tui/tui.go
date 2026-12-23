@@ -4,17 +4,14 @@
 package tui
 
 import (
-	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -22,7 +19,6 @@ import (
 	"github.com/DockSeed/little-watchdog/internal/config"
 	"github.com/DockSeed/little-watchdog/internal/deadman"
 	"github.com/DockSeed/little-watchdog/internal/setup"
-	"github.com/DockSeed/little-watchdog/internal/state"
 )
 
 type App struct {
@@ -37,27 +33,27 @@ type App struct {
 	Proc       string              // root of /proc for the Status side panel; "" = /proc
 }
 
-// screen is what is drawn behind the dialogs.
+// screen is the whole view: the check list (with its side pane), or the first-start greeting.
 type screen int
 
 const (
-	scMenu screen = iota
-	scStatus
-	scRemove
-	scSys     // limits of the own-host checks
-	scBlank   // empty frame named by flow, behind add / telegram / dead-man dialogs
-	scWelcome // first start only: greeting and dog, then the menu
+	scStatus  screen = iota
+	scWelcome        // first start only: greeting and dog, then Add check
 )
 
-// dlg is the dialog on top of the screen, if any.
+// dlg is what takes the side pane (the whole view on a narrow terminal), if anything.
+// With dNone the pane shows the check under the cursor.
 type dlg int
 
 const (
-	dNone dlg = iota
-	dDetails
+	dNone    dlg = iota
+	dDetails     // narrow terminal: the check under the cursor, full size
 	dForm
 	dTelegram
 	dResult
+	dPick   // Add check: what to watch
+	dMenu   // m: what does not belong to one check
+	dNotify // after the first saved check: Telegram or "show here only"
 )
 
 // mode says what this user may do with the config.
@@ -69,56 +65,80 @@ const (
 	modeExplore       // config missing or not readable
 )
 
-var menuItems = []string{"Status", "Add check", "Remove check", "System checks", "Settings", "Telegram", "Dead-man's switch", "Quit"}
+var menuItems = []string{"Telegram", "Dead-man's switch", "Settings", "Quit"}
 
-func locked(item string, md mode) bool { return md != modeFull && item != "Status" && item != "Quit" }
+func locked(item string, md mode) bool { return md != modeFull && item != "Quit" }
 
 type kindSpec struct {
-	name   string
 	labels []string
 	hints  []string
+	opts   [][]string     // per label: the choices of a choice field (Left/Right, Space), nil for text
+	heads  map[int]string // a heading line above field i
 }
 
-// form is a dialog with an optional kind choice, text fields and buttons.
+// form is a mask with text or choice fields and buttons.
 type form struct {
 	title  string
-	kinds  []kindSpec
-	kind   int
+	spec   kindSpec
 	vals   []string
 	pos    []int // caret per field, in runes; atEnd or more means the end
 	secret bool  // field 0 is masked; Ctrl-R shows it
 	reveal bool
 	cur    string // fingerprint of the value in use, shown under the fields
 	note   string
-	idx    int // focus: kind choice (if several), fields, then buttons
+	idx    int                         // focus: the fields, then the buttons
+	skip   func(i int) bool            // field i is not shown now (and not focused), if set
+	mk     *mask                       // Add/Edit check: the kind, the probe and its result
+	phase  int                         // mask: phInput, phBusy or phResult
+	act    func(f *form, i int) string // Enter on button i, if set
 	btns   []string
 	err    string
 	submit func(f *form) string // error text, or "" when handled
 	res    string               // result of the last check, shown in the form
 	busy   context.CancelFunc   // set while the form's check runs; Esc calls it
-	back   screen               // where Esc and Cancel lead
-	pre    []string             // field values to start with, again after each save
-	empty  bool                 // Enter with an empty field 0 closes the form (Add check: nothing to add is no mistake)
+	back   dlg                  // what Esc and Cancel lead to: the list, or the menu it came from
 }
 
-func (f *form) radio() int {
-	if len(f.kinds) > 1 {
-		return 1
-	}
-	return 0
+// choice: field i is a choice, not text.
+func (f *form) choice(i int) bool {
+	o := f.spec.opts
+	return i < len(o) && o[i] != nil
 }
-func (f *form) nf() int { return len(f.kinds[f.kind].labels) }
-func (f *form) n() int  { return f.radio() + f.nf() + len(f.btns) }
 
-// at classifies the focus: -1 kind choice, 0 field (fi), 1 button (fi).
+// cycle moves the choice of field i by d.
+func (f *form) cycle(i, d int) {
+	o := f.spec.opts[i]
+	f.vals[i] = o[(slices.Index(o, f.vals[i])+d+len(o))%len(o)]
+}
+
+func (f *form) nf() int { return len(f.spec.labels) }
+func (f *form) n() int  { return f.nf() + len(f.btns) }
+
+// hidden: field i is not shown now.
+func (f *form) hidden(i int) bool { return f.skip != nil && i < f.nf() && f.skip(i) }
+
+// at classifies the focus: 0 field (fi), 1 button (fi).
 func (f *form) at() (class, fi int) {
-	switch i := f.idx - f.radio(); {
-	case i < 0:
-		return -1, 0
-	case i < f.nf():
-		return 0, i
-	default:
-		return 1, i - f.nf()
+	if f.idx < f.nf() {
+		return 0, f.idx
+	}
+	return 1, f.idx - f.nf()
+}
+
+// step moves the focus by d (1 or -1), over the hidden fields, wrapping round if wrap is set.
+func (f *form) step(d int, wrap bool) {
+	for i := 0; i < f.n(); i++ {
+		n := f.idx + d
+		if wrap {
+			n = (n + f.n()) % f.n()
+		}
+		if n < 0 || n >= f.n() {
+			return
+		}
+		f.idx = n
+		if !f.hidden(n) {
+			return
+		}
 	}
 }
 
@@ -162,13 +182,13 @@ type model struct {
 	file       *config.File
 	mode       mode
 	scr        screen
-	flow       string // title of the empty frame
+	flow       string // breadcrumb after Status: what the side pane is doing
 	dk         dlg
-	cur        int // menu cursor
-	scur       int // status cursor
-	lcur       int // remove list cursor
-	ccur       int // system checks cursor
-	sysNote    string
+	mcur       int    // menu cursor
+	scur       int    // list cursor, among the lines it can stand on
+	fresh      bool   // no config file at the start: the first saved check is followed by the notifications question
+	ncur       int    // notifications question: 0 Telegram, 1 show here only
+	note       string // one line for the hint bar until the next key
 	help       bool
 	cached     bool // snap holds a parse of cfgText
 	cfgText    string
@@ -177,9 +197,8 @@ type model struct {
 	fineSig    stateSig // stat of the fine history file
 	last       string   // the frame on the terminal
 	form       *form
-	det        state.Entry
-	items      []checkRow // remove list
-	lines      []string   // result dialog
+	pick       int      // Add check: the kind under the cursor
+	lines      []string // result pane
 	cf         *confirm
 	tg         *tgState
 	snap       snapshot
@@ -238,7 +257,7 @@ func (a *App) Loop(ctx context.Context, in io.Reader, out io.Writer) (err error)
 	io.WriteString(out, "\x1b[?1049h\x1b[?25l")
 	m.refresh()
 	if !f.Exists() && md == modeFull {
-		m.scr, m.flow = scWelcome, "Welcome" // no config file yet: nobody has set this up
+		m.scr, m.flow, m.fresh = scWelcome, "Welcome", true // no config file yet: nobody has set this up
 	}
 	keys := make(chan Key)
 	go readKeys(in, keys, m.done)
@@ -313,9 +332,10 @@ func (m *model) key(k Key) {
 		m.quit = true
 		return
 	}
+	m.note = ""
 	switch {
 	case m.help:
-		if k.Code == Esc || k.Code == Enter || (k.Code == Rune && (k.R == 'q' || k.R == 'Q' || k.R == '?')) {
+		if k.Code == Esc || k.Code == Enter || (k.Code == Rune && k.R == '?') {
 			m.help = false
 		}
 		return
@@ -327,9 +347,22 @@ func (m *model) key(k Key) {
 	case dForm:
 		m.formKey(k)
 		return
+	case dPick:
+		m.pickKey(k)
+		return
+	case dMenu:
+		m.menuKey(k)
+		return
+	case dNotify:
+		m.notifyKey(k)
+		return
 	case dDetails:
-		if k.Code == Esc || k.Code == Enter || (k.Code == Rune && (k.R == 'q' || k.R == 'Q')) {
+		switch {
+		case k.Code == Esc || k.Code == Enter:
 			m.dk = dNone
+		case k.Code == Rune && (k.R == 'q' || k.R == 'Q'):
+		default:
+			m.listKey(k)
 		}
 		return
 	case dTelegram, dResult:
@@ -339,143 +372,42 @@ func (m *model) key(k Key) {
 				m.cancel()
 			}
 		default:
-			m.dk, m.scr = dNone, scMenu
+			m.dk = dNone
 			m.refresh()
 		}
 		return
 	}
-	if k.Code == Rune && k.R == '?' {
-		m.help = true
+	if m.scr == scWelcome {
+		m.welcomeKey(k)
 		return
 	}
-	switch m.scr {
-	case scWelcome:
-		m.welcomeKey(k)
-	case scMenu:
-		m.menuKey(k)
-	case scStatus:
-		m.statusKey(k)
-	case scRemove:
-		m.listKey(k)
-	case scSys:
-		m.sysKey(k)
-	}
+	m.listKey(k)
 }
 
-// welcomeKey: Enter and Esc lead to the menu, with the cursor on Add check.
+// welcomeKey: Enter leads to Add check, Esc to the empty list.
 func (m *model) welcomeKey(k Key) {
-	if k.Code == Enter || isBack(k) {
-		m.scr, m.flow, m.cur = scMenu, "", slices.Index(menuItems, "Add check")
+	switch {
+	case k.Code == Enter:
+		m.scr = scStatus
+		m.addPick()
+	case k.Code == Esc:
+		m.scr = scStatus
 	}
 }
 
-// move applies up/down/j/k to cursor c within n items.
+// move applies up/down/j/k/Home/End to cursor c within n items.
 func move(k Key, c, n int) int {
 	switch {
 	case k.Code == Up || (k.Code == Rune && k.R == 'k'):
 		return max(c-1, 0)
 	case k.Code == Down || (k.Code == Rune && k.R == 'j'):
 		return min(c+1, max(n-1, 0))
+	case k.Code == Home:
+		return 0
+	case k.Code == End:
+		return max(n-1, 0)
 	}
 	return c
-}
-
-func isBack(k Key) bool { return k.Code == Esc || (k.Code == Rune && (k.R == 'q' || k.R == 'Q')) }
-
-func (m *model) menuKey(k Key) {
-	m.cur = move(k, m.cur, len(menuItems))
-	switch {
-	case k.Code == Rune && (k.R == 'q' || k.R == 'Q'):
-		m.quit = true
-	case k.Code == Esc: // Esc is "back" everywhere else, so here it asks first
-		bg := "The service keeps running in the background."
-		if m.snap.stale {
-			bg = "The service is not running (see the hint below)."
-		}
-		m.cf = &confirm{title: "Quit", btns: [2]string{"Quit", "Cancel"}, noKeys: true,
-			lines:  []string{"Quit little-wd?", bg},
-			answer: func(yes bool) { m.quit = yes }}
-	case k.Code == Enter:
-		it := menuItems[m.cur]
-		if locked(it, m.mode) {
-			m.flow, m.scr, m.dk, m.lines = it, scBlank, dResult, []string{needGroup()}
-			return
-		}
-		switch it {
-		case "Status":
-			m.scr = scStatus
-			m.refresh()
-		case "Add check":
-			m.addForm("")
-		case "Remove check":
-			m.removeList()
-		case "System checks":
-			m.sysList()
-		case "Settings":
-			m.settingsForm()
-		case "Telegram":
-			m.telegramForm()
-		case "Dead-man's switch":
-			m.deadmanForm()
-		case "Quit":
-			m.quit = true
-		}
-	}
-}
-
-func (m *model) statusKey(k Key) {
-	_, ents := m.statusRows()
-	m.scur = move(k, m.scur, len(ents))
-	switch {
-	case isBack(k):
-		m.scr = scMenu
-	case k.Code == Enter && m.scur < len(ents):
-		m.det, m.dk = ents[m.scur], dDetails
-	case k.Code == Rune && (k.R == 'a' || k.R == 'A'):
-		m.addHere(ents)
-	}
-}
-
-// addHere opens Add check from Status, with the host of the check under the cursor
-// filled in; on a check without a host (this machine) the address is empty.
-func (m *model) addHere(ents []state.Entry) {
-	if locked("Add check", m.mode) {
-		m.flow, m.scr, m.dk, m.lines = "Add check", scBlank, dResult, []string{needGroup()}
-		return
-	}
-	host := ""
-	if m.scur < len(ents) {
-		if s, ok := m.target(ents[m.scur]); ok {
-			host = hostOf(s.Target)
-		}
-	}
-	m.addForm(host).back = scStatus
-}
-
-func (m *model) listKey(k Key) {
-	m.lcur = move(k, m.lcur, len(m.items))
-	switch {
-	case isBack(k):
-		m.scr = scMenu
-	case k.Code == Enter && m.lcur < len(m.items):
-		it := m.items[m.lcur]
-		lines := []string{"Remove " + it.name + "?", "It is no longer checked or reported."}
-		if it.host {
-			lines = append(lines, "To turn it on again, put this line in the config: "+it.back)
-		}
-		m.cf = &confirm{
-			title: "Remove check", btns: [2]string{"Remove", "Cancel"}, lines: lines,
-			answer: func(yes bool) {
-				if !yes {
-					return
-				}
-				tmp := m.file.Clone()
-				it.off(tmp)
-				m.flow, m.scr, m.lcur = "Remove check", scBlank, 0
-				m.lines = nil
-				m.commit(tmp, "Removed "+it.name+".")
-			}}
-	}
 }
 
 func (m *model) confirmKey(k Key) {
@@ -508,6 +440,10 @@ func (m *model) formKey(k Key) {
 			}
 		}
 	}()
+	if f.mk != nil && f.phase != phInput {
+		m.maskKey(f, k)
+		return
+	}
 	if f.busy != nil && k.Code != Esc {
 		return // a check runs; only Esc (cancel) counts
 	}
@@ -521,22 +457,23 @@ func (m *model) formKey(k Key) {
 	case k.Code == CtrlR && f.secret:
 		f.reveal = !f.reveal
 	case k.Code == Up:
-		f.idx = max(f.idx-1, 0)
+		f.step(-1, false)
 	case k.Code == Down:
-		f.idx = min(f.idx+1, f.n()-1)
+		f.step(1, false)
 	case k.Code == Tab:
-		f.idx = (f.idx + 1) % f.n()
+		f.step(1, true)
 	case k.Code == BackTab:
-		f.idx = (f.idx + f.n() - 1) % f.n()
+		f.step(-1, true)
+	case class == 0 && f.choice(fi) && (k.Code == Left || k.Code == Right || k.Code == Rune && k.R == ' '):
+		f.cycle(fi, map[bool]int{true: -1, false: 1}[k.Code == Left])
+	case class == 0 && f.choice(fi) && (k.Code == Backspace || k.Code == Del || k.Code == Rune):
+		// a choice has no text to edit
 	case class == 0 && (k.Code == Left || k.Code == Right || k.Code == Home || k.Code == End):
 		f.pos[fi] = map[Code]int{Left: f.caret(fi) - 1, Right: f.caret(fi) + 1, Home: 0, End: atEnd}[k.Code]
 	case k.Code == Left || k.Code == Right:
-		d := map[bool]int{true: 1, false: -1}[k.Code == Right]
-		switch class {
-		case -1:
-			f.kind = (f.kind + d + len(f.kinds)) % len(f.kinds)
-		case 1:
-			f.idx = min(max(f.idx+d, f.radio()+f.nf()), f.n()-1)
+		if class == 1 {
+			d := map[bool]int{true: 1, false: -1}[k.Code == Right]
+			f.idx = min(max(f.idx+d, f.nf()), f.n()-1)
 		}
 	case k.Code == Backspace && class == 0:
 		f.edit(fi, 1, 0, "")
@@ -544,244 +481,54 @@ func (m *model) formKey(k Key) {
 		f.edit(fi, 0, 1, "")
 	case k.Code == Rune && class == 0:
 		f.edit(fi, 0, 0, string(k.R))
-	case k.Code == Rune && class == -1 && k.R == ' ':
-		f.kind = (f.kind + 1) % len(f.kinds)
+	case k.Code == Enter && class == 1 && f.act != nil:
+		f.err = f.act(f, fi)
 	case k.Code == Enter && class == 1 && fi == len(f.btns)-1:
 		m.leave(f)
-	case k.Code == Enter && f.empty && strings.TrimSpace(f.vals[0]) == "":
-		m.leave(f) // nothing (more) to add: no mistake, back to the menu
-	case k.Code == Enter && class == 0 && fi < f.nf()-1, k.Code == Enter && class == -1:
-		f.idx++
+	case k.Code == Enter && class == 0 && !f.lastField(fi):
+		f.step(1, false)
 	case k.Code == Enter:
 		f.err = f.submit(f)
 	}
 }
 
-// leave closes the form.
-func (m *model) leave(f *form) {
-	m.dk, m.scr = dNone, f.back
+// lastField: no shown field follows field i.
+func (f *form) lastField(i int) bool {
+	for j := i + 1; j < f.nf(); j++ {
+		if !f.hidden(j) {
+			return false
+		}
+	}
+	return true
 }
 
-func (m *model) newForm(title string, kinds []kindSpec, btns []string, submit func(*form) string) *form {
-	n := 0
-	for _, k := range kinds {
-		n = max(n, len(k.labels))
-	}
-	f := &form{title: title, kinds: kinds, btns: btns, submit: submit, vals: make([]string, n), pos: make([]int, n), back: scMenu}
+// leave closes the form.
+func (m *model) leave(f *form) { m.dk = f.back }
+
+func (m *model) newForm(title string, spec kindSpec, btns []string, submit func(*form) string) *form {
+	f := &form{title: title, spec: spec, btns: btns, submit: submit, vals: make([]string, len(spec.labels)), pos: make([]int, len(spec.labels))}
 	for i := range f.pos {
 		f.pos[i] = atEnd
 	}
-	f.idx = f.radio()
-	m.form, m.dk, m.scr, m.flow = f, dForm, scBlank, title
+	m.form, m.dk, m.flow = f, dForm, title
 	return f
 }
 
-// addForm opens the Add check form; with a host, the address starts with it and
-// the caret waits at its end for a port or a path.
-func (m *model) addForm(host string) *form {
-	spec := kindSpec{labels: []string{"Address", "Name"}, hints: []string{addrHint, nameHint}}
-	f := m.newForm("Add check", []kindSpec{spec}, []string{"Save and check", "Cancel"}, m.addSubmit)
-	f.note = "Saved at once, then checked once. Enter on an empty address leaves."
-	f.empty = true
-	if host != "" {
-		f.pre = []string{addrOf(host), ""}
-		copy(f.vals, f.pre)
-		f.kinds[0].hints = []string{"Type a port, for example :22, several with commas (:22,80), or a web path. Alone, " + addrOf(host) + " is pinged.", nameHint}
+// openFrom opens a mask from the menu: Esc leads back there.
+func (m *model) openFrom(open func()) {
+	open()
+	if m.dk == dForm {
+		m.form.back = dMenu
 	}
-	return f
 }
 
-const (
-	addrHint = "An IP or name is pinged. host:22 checks that a TCP port opens, host:22,80,443 one check per port; https://host/health is a web check, only 2xx."
-	nameHint = "Optional, any text. Shown in the list and in Telegram messages."
-)
-
-// addSubmit saves the address at once, then checks it once and shows the result;
-// the form is cleared for the next address. host:22,80 makes one check per port, each
-// with its own result line. Esc while it checks leaves, the checks stay saved.
-func (m *model) addSubmit(f *form) string {
-	addr, name := strings.TrimSpace(f.vals[0]), strings.TrimSpace(f.vals[1])
-	ws, err := config.Detect(addr)
-	if err != nil {
-		return "Address: " + err.Error()
-	}
-	type item struct {
-		w         config.Watch
-		name, key string
-		c         checks.Check
-	}
-	items := make([]item, len(ws))
-	tmp := m.file.Clone()
-	for i, w := range ws {
-		n := name
-		switch {
-		case n == "":
-			n = w.Name
-		case len(ws) > 1:
-			n += " " + w.Target[strings.LastIndex(w.Target, ":")+1:] // one name, several ports
-		}
-		key := config.FreeKey(tmp, w.Type, n)
-		tmp.Set(key, w.Value(n))
-		items[i] = item{w: w, name: n, key: key}
-	}
-	cfg, err := config.Parse(strings.NewReader(tmp.Text()))
-	if err != nil {
-		return err.Error()
-	}
-	built := map[string]checks.Check{}
-	for _, x := range checks.Build(cfg, func(string, ...any) {}) {
-		built[x.ID()] = x
-	}
-	for i, it := range items {
-		it.c = built[it.w.Type+":"+strings.ToLower(strings.TrimPrefix(it.key, strings.ToUpper(it.w.Type)+"_"))]
-		if it.c == nil {
-			return "no check built for " + it.key
-		}
-		items[i] = it
-	}
-	if msg := m.addSave(tmp); msg != "" {
-		return msg
-	}
-	ctx, cancel := context.WithTimeout(m.ctx, cfg.Timeout+time.Second)
-	f.busy, f.res, f.err = cancel, "Checking "+addr+" ...", ""
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				m.post(func(*model) { panic(r) }) // re-panic on the UI goroutine so the terminal is restored
-			}
-		}()
-		rs := make([]checks.Result, len(items))
-		var wg sync.WaitGroup
-		for i, it := range items {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer func() {
-					if r := recover(); r != nil {
-						m.post(func(*model) { panic(r) })
-					}
-				}()
-				rs[i] = it.c.Run(ctx)
-			}()
-		}
-		wg.Wait()
-		m.post(func(m *model) {
-			cancel()
-			if m.dk != dForm || m.form != f || f.busy == nil {
-				return // Esc: left the form, the checks are saved already
-			}
-			f.busy = nil
-			var lines []string
-			failed := 0
-			for i, it := range items {
-				r := rs[i]
-				if r.Status == checks.OK {
-					lines = append(lines, m.th.g.good+" "+r.Value)
-				} else {
-					failed++
-					lines = append(lines, m.th.g.bad+" "+cmp.Or(r.Detail, r.Value, "no result"))
-				}
-				if len(items) > 1 {
-					lines[i] = strings.Replace(lines[i], " ", " "+it.name+": ", 1)
-				}
-			}
-			var res string
-			switch {
-			case len(items) > 1 && failed == 0:
-				res = strings.Join(lines, "\n") + "\nSaved " + strconv.Itoa(len(items)) + " checks."
-			case len(items) > 1:
-				res = strings.Join(lines, "\n") + "\nSaved " + strconv.Itoa(len(items)) + " checks; the failing ones show as failing until they answer."
-			case failed == 0:
-				res = lines[0] + ". Saved as " + items[0].name + "."
-			default:
-				res = lines[0] + ". Saved as " + items[0].name + "; it shows as failing until it answers."
-				if items[0].w.Type == "ping" && rs[0].NoAnswer {
-					res += " Some machines (Windows) do not answer ping: add a port, for example " + net.JoinHostPort(addr, "22") + "."
-				}
-			}
-			m.addDone(f, res)
-		})
-	}()
-	return ""
-}
-
-// addSave writes tmp; it returns what went wrong, or "".
-func (m *model) addSave(tmp *config.File) string {
-	if err := tmp.Save(); err != nil {
-		msg := "Cannot write " + tmp.Path + ": " + err.Error()
-		if os.IsPermission(err) {
-			msg += ". " + needGroup()
-		}
-		return msg
-	}
-	m.file = tmp
-	m.refresh()
-	return ""
-}
-
-// addDone empties the form for the next address; res says what the check found.
-func (m *model) addDone(f *form, res string) {
-	if m.daemonDown() {
-		res += " The service is not running: sudo systemctl start little-watchdog."
-	}
-	f.res, f.err, f.idx = res, "", 0
-	for i := range f.vals {
-		f.vals[i], f.pos[i] = "", atEnd
-	}
-	copy(f.vals, f.pre)
-	f.note = "Next address, or Enter on an empty one to leave."
-}
-
-type checkRow struct {
-	id                string // state key; empty for this machine's checks
-	name, typ, target string
-	host              bool
-	off               func(f *config.File) // removes the check from the config
-	back              string               // config line that turns an own-host check on again
-}
-
-// allChecks lists every check the config enables: this machine first, then the services.
-func allChecks(c *config.Config) (rs []checkRow) {
-	sw := func(name, typ, target, key string, v float64) {
-		rs = append(rs, checkRow{name: name, typ: typ, target: target, host: true, back: fmt.Sprintf("%s=%g", key, v),
-			off: func(f *config.File) { f.Put(key, "0") }})
-	}
-	if c.CPUMaxPct > 0 {
-		sw("cpu", "cpu", fmt.Sprintf("alarm above %g%% (%s average)", c.CPUMaxPct, every(c.CPUWindow)), "CPU_MAX_PCT", c.CPUMaxPct)
-	}
-	if c.MemMinAvail > 0 {
-		sw("memory", "mem", fmt.Sprintf("alarm below %g%% available", c.MemMinAvail), "MEM_MIN_AVAIL_PCT", c.MemMinAvail)
-	}
-	if c.DiskMinFree > 0 {
-		for i, p := range c.DiskPaths {
-			rest := append(append([]string{}, c.DiskPaths[:i]...), c.DiskPaths[i+1:]...)
-			rs = append(rs, checkRow{name: "disk " + p, typ: "disk", target: fmt.Sprintf("alarm below %g%% free", c.DiskMinFree), host: true,
-				back: "DISK_PATHS=" + strings.Join(c.DiskPaths, ","),
-				off:  func(f *config.File) { f.Put("DISK_PATHS", strings.Join(rest, ",")) }})
-		}
-	}
-	if c.TempMaxC > 0 {
-		sw("temperature", "temp", fmt.Sprintf("alarm above %g C", c.TempMaxC), "TEMP_MAX_C", c.TempMaxC)
-	}
-	for _, s := range c.Checks {
-		key := strings.ToUpper(s.Type) + "_" + strings.ToUpper(s.Name)
-		rs = append(rs, checkRow{id: s.ID(), name: s.Shown(), typ: s.Type, target: s.Target, off: func(f *config.File) { f.Remove(key) }})
-	}
-	return rs
-}
-
-func (m *model) removeList() {
-	m.items, m.lcur = nil, 0
-	if m.snap.cfg == nil {
-		m.flow, m.scr, m.dk, m.lines = "Remove check", scBlank, dResult, []string{"Config is invalid: " + m.snap.cfgErr}
-		return
-	}
-	m.items = allChecks(m.snap.cfg)
-	m.scr = scRemove
+// denyLocked says why this user may not change anything.
+func (m *model) denyLocked(flow string) {
+	m.flow, m.dk, m.lines = flow, dResult, []string{needGroup()}
 }
 
 func (m *model) telegramForm() {
-	m.newForm("Telegram setup", []kindSpec{{labels: []string{"Bot token"}, hints: []string{"Token from @BotFather (see docs/setup.md). The input is hidden."}}},
+	m.newForm("Telegram setup", kindSpec{labels: []string{"Bot token"}, hints: []string{"In Telegram, open @BotFather, send /newbot and paste the token it gives you. The input is hidden."}},
 		[]string{"Continue", "Cancel"}, func(f *form) string {
 			tok := strings.TrimSpace(f.vals[0])
 			if tok == "" && m.snap.cfg != nil {
@@ -861,8 +608,8 @@ func (m *model) deadmanForm() {
 	if c := m.snap.cfg; c != nil {
 		ev = m.raw("DEADMAN_EVERY", every(c.DeadmanEvery))
 	}
-	f := m.newForm("Dead-man's switch", []kindSpec{{labels: []string{"URL", "Every"},
-		hints: []string{"Healthchecks ping URL (docs/setup.md).", "Time between pings, for example 2m. At least 60s. Set Period in Healthchecks to the same."}}},
+	f := m.newForm("Dead-man's switch", kindSpec{labels: []string{"URL", "Every"},
+		hints: []string{"Ping URL of a Healthchecks check. little-wd pings it on a timer; when the pings stop, Healthchecks alerts you, even if this machine is down.", "Time between pings, for example 2m. At least 60s. Set Period in Healthchecks to the same."}},
 		[]string{"Save", "Cancel"}, func(f *form) string {
 			url := strings.TrimSpace(f.vals[0])
 			switch {
@@ -895,7 +642,7 @@ func (m *model) deadmanForm() {
 	f.vals[1] = ev
 	f.note = "Pinged once now, then at the time set under Every."
 	if c := m.snap.cfg; c != nil && c.DeadmanURL != "" {
-		f.kinds[0].hints[0] = "Healthchecks ping URL (docs/setup.md). Empty keeps the current URL, type off to switch it off."
+		f.spec.hints[0] = "Ping URL of a Healthchecks check. When the pings stop, Healthchecks alerts you. Empty keeps the current URL, type off to switch it off."
 		f.cur = "current: " + checks.URLFP(c.DeadmanURL) + " — leave empty to keep it, type off to switch it off"
 	}
 }
@@ -903,7 +650,7 @@ func (m *model) deadmanForm() {
 // settingsForm edits how often checks run and when alarms and all-clears go out.
 func (m *model) settingsForm() {
 	if m.snap.cfg == nil {
-		m.flow, m.scr, m.dk, m.lines = "Settings", scBlank, dResult, []string{"Config is invalid: " + m.snap.cfgErr}
+		m.flow, m.dk, m.lines = "Settings", dResult, []string{"Config is invalid: " + m.snap.cfgErr}
 		return
 	}
 	c := m.snap.cfg
@@ -911,13 +658,13 @@ func (m *model) settingsForm() {
 	vals := []string{m.raw("INTERVAL", every(c.Interval)), m.raw("FAIL_AFTER", fmt.Sprint(c.FailAfter)),
 		m.raw("RECOVER_AFTER", fmt.Sprint(c.RecoverAfter)), m.raw("TIMEOUT", every(c.Timeout)), yesNo(c.StateInRAM)}
 	spec := kindSpec{labels: []string{"Check every", "Alarm after", "All-clear after", "Timeout per check", "State in RAM"}, hints: []string{
-		"How often every check runs, for example 60s or 5m. At least 10s, at most the CPU window (" + every(c.CPUWindow) + ", System checks).",
-		"Failed rounds in a row before a Telegram alarm, for example 3.",
-		"Good rounds in a row after an alarm before the all-clear, for example 2.",
+		"How often every check runs, for example 60s or 5m. At least 10s.",
+		"Failed tries in a row before a check shows FAIL and an alarm goes out, for example 3.",
+		"Good tries in a row before a FAIL clears and the all-clear goes out, for example 2.",
 		"A check that takes longer counts as failed, for example 10s. At most 10m.",
-		"yes = keep the state in RAM, 0 disk writes. no = on disk (default).",
-	}}
-	f := m.newForm("Settings", []kindSpec{spec}, []string{"Save", "Cancel"}, func(f *form) string {
+		"yes = keep the state in RAM, no disk writes; a reboot loses the history. no = on disk (default).",
+	}, heads: map[int]string{3: "Advanced"}}
+	f := m.newForm("Settings", spec, []string{"Save", "Cancel"}, func(f *form) string {
 		tmp := m.file.Clone()
 		for i, k := range keys {
 			if !putChanged(tmp, k, f.vals[i], vals[i]) {
@@ -925,6 +672,10 @@ func (m *model) settingsForm() {
 			}
 		}
 		if _, err := config.Parse(strings.NewReader(tmp.Text())); err != nil {
+			var ce *config.Error
+			if errors.As(err, &ce) && ce.Key == "CPU_WINDOW" { // the interval may not exceed the CPU averaging window
+				return "Check every: " + strings.TrimSpace(f.vals[0]) + " is too long, at most " + every(c.CPUWindow) + "."
+			}
 			return err.Error()
 		}
 		msg := []string{"Settings saved to " + tmp.Path + "."}
@@ -936,6 +687,9 @@ func (m *model) settingsForm() {
 	})
 	copy(f.vals, vals)
 	f.note = "New values apply from the next round."
+	if ft := m.snap.foot; ft != nil && !m.snap.stale { // what the service itself costs: here, not in the menu
+		f.cur = footLine(ft, c.StateInRAM)
+	}
 }
 
 func yesNo(b bool) string {
@@ -988,8 +742,9 @@ func (m *model) daemonDown() bool {
 	return stale
 }
 
-// commit saves tmp as the new config and tells the user how the daemon picks it up.
-func (m *model) commit(tmp *config.File, msg ...string) {
+// commit saves tmp as the new config and tells the user how the daemon picks it up; false if
+// nothing was saved.
+func (m *model) commit(tmp *config.File, msg ...string) bool {
 	m.dk = dResult
 	for _, s := range msg {
 		m.logf("%s", s)
@@ -999,14 +754,73 @@ func (m *model) commit(tmp *config.File, msg ...string) {
 		if os.IsPermission(err) {
 			m.logf("%s", needGroup())
 		}
-		return
+		return false
 	}
 	down := m.daemonDown() // by the state file the daemon writes now, not the one the new config names
 	m.file = tmp
 	m.refresh()
 	if down {
 		m.logf("Saved. The service does not seem to run (no recent heartbeat): sudo systemctl start little-watchdog.")
+		return true
+	}
+	within := "one round"
+	if c := m.snap.cfg; c != nil {
+		within = every(c.Interval)
+	}
+	m.logf("Saved. The service applies it within %s.", within)
+	return true
+}
+
+// afterAdd follows a saved Add check: the first one of a fresh start is followed by the one
+// question about notifications. The config file exists from now on, so the question is never
+// asked again; the answer "show here only" needs no entry of its own.
+func (m *model) afterAdd(saved bool) {
+	if !saved || !m.fresh {
 		return
 	}
-	m.logf("Saved. The service applies it within one round.")
+	m.fresh = false
+	if c := m.snap.cfg; c == nil || !tgOff(c) {
+		return
+	}
+	m.dk, m.flow, m.ncur = dNotify, "Notifications", 1
+}
+
+// notifyKey: the question after the first check.
+func (m *model) notifyKey(k Key) {
+	m.ncur = move(k, m.ncur, 2)
+	switch {
+	case k.Code == Esc:
+		m.dk = dNone
+	case k.Code == Enter:
+		m.dk = dNone
+		if m.ncur == 0 {
+			m.telegramForm()
+		}
+	}
+}
+
+// drawNotify draws what the save said and the question.
+func (m *model) drawNotify(fr *frame) (string, []kv) {
+	w := fr.cw()
+	var rows []drow
+	for _, l := range m.lines {
+		rows = append(rows, wrapRows(l, w, sDlg)...)
+	}
+	rows = append(rows, line("", sDlg), line("Notifications", sDbold), line("", sDlg))
+	opts := []struct{ name, about string }{
+		{"Set up Telegram", "A message on your phone when a check fails. Needs a bot token from @BotFather."},
+		{"No, show here only", "Failures show in this list and in the journal. Telegram can be added later: m, Telegram."},
+	}
+	for i, o := range opts {
+		st, mk := sDlg, fr.th.g.radOff
+		if i == m.ncur {
+			st, mk = sBtnOn, fr.th.g.radOn
+		}
+		rows = append(rows, drow{segs: []seg{{mk + " " + o.name, st}}})
+		for _, l := range wrap(o.about, w-4) {
+			rows = append(rows, drow{segs: []seg{{"    " + l, sDdim}}})
+		}
+	}
+	fr.lines(rows)
+	return "Optional. Both ways work; nothing is asked again.", []kv{{fr.th.g.updown, "move"}, {"Enter", "choose"}, {"Esc", "skip"}}
 }

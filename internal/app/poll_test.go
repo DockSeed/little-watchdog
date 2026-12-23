@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DockSeed/little-watchdog/internal/config"
+	"github.com/DockSeed/little-watchdog/internal/state"
 	"github.com/DockSeed/little-watchdog/internal/telegram"
 	"github.com/DockSeed/little-watchdog/internal/testfake"
 )
@@ -158,5 +159,87 @@ func TestPollIgnoresCommandsFromBeforeStart(t *testing.T) {
 	<-done
 	if got := f.Texts(); len(got) != 1 {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestConflictKind(t *testing.T) {
+	for desc, want := range map[string]string{
+		"Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first": state.ConflictWebhook,
+		"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running":            state.ConflictPoller,
+		"Conflict": state.ConflictUnknown,
+	} {
+		if got := conflictKind(desc); got != want {
+			t.Errorf("%q: %s, want %s", desc, got, want)
+		}
+	}
+}
+
+func pollUntilRetries(t *testing.T, a *App, f *testfake.Telegram, n int) {
+	t.Helper()
+	pollUntil(t, a, func() bool {
+		var c int
+		f.Set(func(f *testfake.Telegram) { c = f.Calls["getUpdates"] })
+		return c >= n
+	})
+}
+
+// pollUntil runs Poll until cond holds (generous deadline), then stops it.
+func pollUntil(t *testing.T, a *App, cond func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { a.Poll(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, cond)
+}
+
+func TestConflictIsAnnouncedOncePerStreakAndRecorded(t *testing.T) {
+	for _, tc := range []struct{ desc, kind, text string }{
+		{"", state.ConflictPoller, "this bot is also used elsewhere, so /status does not work here. Use one bot per machine."},
+		{"Conflict: can't use getUpdates method while webhook is active", state.ConflictWebhook, "a webhook is set for this bot"},
+	} {
+		f, srv := testfake.Start(tok)
+		f.Set(func(f *testfake.Telegram) { f.Fail409, f.Desc409 = true, tc.desc })
+		var buf bytes.Buffer
+		a, _ := newApp(t, srv.URL, "", &buf)
+		pollUntilRetries(t, a, f, 5)
+		a.Deliver(context.Background())
+		got := f.Texts()
+		if len(got) != 1 || !strings.Contains(got[0], tc.text) || !strings.HasPrefix(got[0], "<b>testhost</b>: ") {
+			t.Fatalf("%s: one notice per streak expected: %q", tc.kind, got)
+		}
+		if a.Eng.Conflict() != tc.kind {
+			t.Fatalf("meta %q, want %q", a.Eng.Conflict(), tc.kind)
+		}
+		// more retries of the same streak say nothing; a fixed bot clears the record
+		pollUntilRetries(t, a, f, 12)
+		a.Deliver(context.Background())
+		if n := len(f.Texts()); n != 1 {
+			t.Fatalf("%d notices", n)
+		}
+		f.Set(func(f *testfake.Telegram) { f.Fail409 = false })
+		// the call count says nothing about a successful answer being processed
+		// (the count includes the in-flight call): wait for the record itself
+		pollUntil(t, a, func() bool { return a.Eng.Conflict() == "" })
+		srv.Close()
+	}
+}
+
+func TestRestartDuringConflictDoesNotAnnounceAgain(t *testing.T) {
+	f, srv := testfake.Start(tok)
+	defer srv.Close()
+	f.Set(func(f *testfake.Telegram) { f.Fail409 = true })
+	var buf bytes.Buffer
+	a, _ := newApp(t, srv.URL, "", &buf)
+	pollUntilRetries(t, a, f, 3)
+	a.saveState(true)
+	b, _ := newApp(t, srv.URL, "", &buf)
+	b.Cfg.StateFile = a.Cfg.StateFile
+	b.LoadState()
+	pollUntilRetries(t, b, f, 8)
+	b.Deliver(context.Background())
+	a.Deliver(context.Background())
+	if n := len(f.Texts()); n != 1 {
+		t.Fatalf("%d notices: %q", n, f.Texts())
 	}
 }

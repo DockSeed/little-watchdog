@@ -52,37 +52,43 @@ Run `little-wd`. On the first start it greets you:
 
 ![Welcome screen: a sitting dog and "Welcome to Little Watchdog"](images/welcome.png)
 
-Press Enter (or Esc) for the menu; the cursor waits on **Add check**. Press
-Enter again and type an address. The name below it is optional: any text,
-shown in the list and in Telegram.
+Press Enter to add your first check (Esc shows the empty list; `a` adds a check from
+there). Choose what to watch: Host, TCP port, HTTP(S), Ping or This machine. Each form
+asks only what it needs. The CPU, memory, disk and temperature of this machine are
+watched from the start (the group **This machine**); `e` on one of them changes its limit. The name is optional: any text, shown in the list and in Telegram.
 
 ![The Add check form with the address nas.lan:8384 and the name File sync](images/add-check.png)
 
-little-wd works out what to watch from the address:
-
-| You type | Watched as | OK when |
+| You choose | You type | OK when |
 |---|---|---|
-| `192.168.1.10` or `nas.lan` | ping | it answers ping |
-| `192.168.1.10:22` | TCP port | the connection opens |
-| `192.168.1.10:22,80,443` | one TCP port check per port | each connection opens |
-| `https://example.org` or `http://192.168.1.10:2283` | web, lenient | any answer below 500, after redirects; a port that answers but is no website counts too (shown in yellow) |
-| `https://example.org/health` (with a path) | web, strict | 200 to 299, after redirects |
+| Host | `nas.lan`, Ping and/or TCP ports `22,80,443` | it answers ping; each port opens |
+| Host, alive via TCP port | `nas.lan` and one port | the port opens or refuses (for machines that block ping) |
+| TCP port | `192.168.1.10` and `22,80,443`, or `192.168.1.10:22,80,443` | each connection opens |
+| HTTP(S) | `https://example.org` | any answer below 500, after redirects ("any answer counts"); a port that answers but is no website counts too (shown in yellow) |
+| HTTP(S), status must be 2xx | `https://example.org/health` | 200 to 299, after redirects; optionally the page must contain a text |
+| Ping | `192.168.1.10` or `nas.lan` | it answers ping |
 
-Enter saves the address, checks it once and shows the result. An address that
-fails is saved too; the result says why. The form then waits for the next
-address. Enter on an empty address, or Esc, goes back to the menu, Esc also
-during the check; saved checks stay.
+On the last field, Enter runs the checks once and shows one result line each;
+nothing is saved yet. Save writes the config, Back returns to the fields, Discard
+(or Esc in the fields) leaves without a change. A check that fails can be saved
+anyway ("Save anyway"), for a service that is down right now. Esc during the
+check goes back to the fields. To change a check later, press `e` on it in the list; `d` removes it.
 
 Some machines (Windows) do not answer ping. Give a port then, for example
 `192.168.1.20:3389`.
+
+After the first check `little-wd` asks once how you want to be told: **Set up
+Telegram** (next section) or **No, show here only**. Without Telegram a failing check
+shows in the list and goes to the service log (`journalctl -u little-watchdog`). That
+is a complete way to run; Telegram can be added later under `m`.
 
 Add more checks the same way later. The screens in detail:
 [screens.md](screens.md).
 
 ## 3. Telegram
 
-Open **Telegram** in the menu. Until it is set up, the menu says "not set up:
-no alarms are sent".
+Optional. Press `m` for the menu and open **Telegram** (the first-check question
+leads here too). Without it the menu says "off".
 
 1. You need a Telegram account (free, needs a phone number) and the app on
    your phone ([telegram.org/apps](https://telegram.org/apps)). For the next
@@ -103,9 +109,8 @@ Done. From now on:
 - `/status` in the chat lists all checks.
 - Messages that cannot be sent wait and go out later.
 
-Without Telegram the checks run all the same, but nobody is told. The
-menu says so next to **Telegram** ("not set up: no alarms are sent"), and
-alarms only go to the service log: `journalctl -u little-watchdog`.
+Without Telegram the checks run all the same, and alarms go to the list and the
+service log: `journalctl -u little-watchdog`.
 
 Change the timing under **Settings** in `little-wd`.
 
@@ -159,7 +164,8 @@ reader only, so `/status` would stop working, and `little-wd` then shows
 ## If nothing arrives
 
 - `journalctl -u little-watchdog -e` shows the service log.
-- The menu says when the service is not running or your login lacks the group.
+- The header and the bottom line of `little-wd` say when the service is not running or
+  your login lacks the group.
 - `little-wd check` runs all checks once and prints the results, without
   sending anything.
 

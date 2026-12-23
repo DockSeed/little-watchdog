@@ -94,9 +94,9 @@ before 0.4.0 skip `PING_` lines with a warning.
 | Settings | `INTERVAL`, `FAIL_AFTER`, `RECOVER_AFTER`, `TIMEOUT`, `STATE_IN_RAM` |
 | Telegram | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` |
 | Dead-man's switch | `DEADMAN_URL`, `DEADMAN_EVERY` |
-| System checks | the limits (and on or off), `CPU_WINDOW`, `TEMP_SENSOR` |
-| Add check, Remove check | `HTTP_`, `PING_`; Remove also drops `TCP_`, `HOST_` and a disk |
-| File only | `STATE_FILE`, `TELEGRAM_API_URL`, `TCP_`, `HOST_`, more disks in `DISK_PATHS` |
+| `e` on a machine check | the limit, on or off, `CPU_WINDOW`, `TEMP_SENSOR` |
+| Add check (`a`), Edit (`e`), Remove (`d`) | `HTTP_` (with `mode=` and `contains=`), `TCP_`, `HOST_` ("alive via TCP port"), `PING_`; Edit refuses a line with an option the form cannot show; change it in the file |
+| File only | `STATE_FILE`, `TELEGRAM_API_URL`, more disks in `DISK_PATHS` |
 
 ## Disk writes
 

@@ -55,12 +55,12 @@ func putFine(t *testing.T, cfg string) {
 
 func TestDetailsNoFine80(t *testing.T) {
 	r := start(t, &App{Path: fixture(t), Size: sized})
-	r.send("\rjjjjjj\r")
-	r.wait("[ Close ]")
+	r.send("jjjjjj\r")
+	r.wait("Address")
 	f := r.frame()
 	check80(t, f)
 	lacks(t, f, "30 min", "Before the first failed try")
-	r.send("\r")
+	r.send("\x1b")
 	r.wait("↑↓ move  Enter details")
 	r.send("\x03")
 	r.finish()
@@ -70,23 +70,13 @@ func TestDetailsFine80(t *testing.T) {
 	cfg := fixture(t)
 	putFine(t, cfg)
 	r := start(t, &App{Path: cfg, Size: sized})
-	r.send("\rjjjjjj\r")
-	r.wait("[ Close ]")
+	r.send("jjjjjj\r")
+	r.wait("Address")
 	f := r.frame()
-	rs := check80(t, f)
+	check80(t, f)
 	has(t, f, "30 min", "!!!!", "max 440 ms", "Before the first failed try at", "FAIL since")
-	bottom := 0
-	for i, l := range rs {
-		if strings.Contains(l, "╰") {
-			bottom = i
-		}
-	}
-	if bottom == 0 || bottom > 21 {
-		t.Fatalf("dialog bottom %d:\n%s", bottom, f)
-	}
-	has(t, r.raw(), "1;38;5;203;48;5;236m!!!!") // the failures are red
-	t.Log("\n" + strings.ReplaceAll(f, "\r\n", "\n"))
-	r.send("\r")
+	has(t, r.raw(), "1;38;5;203;48;5;234m!!!!") // the failures are red
+	r.send("\x1b")
 	r.wait("↑↓ move  Enter details")
 	r.send("\x03")
 	r.finish()
@@ -97,18 +87,14 @@ func TestDetailsFineWide(t *testing.T) {
 		cfg := fixture(t)
 		putFine(t, cfg)
 		r := start(t, &App{Path: cfg, Size: func() (int, int) { return sz[0], sz[1] }})
-		r.send("\rjjjjjj")
-		r.wait("30 min") // the side panel shows the selected check
-		r.send("\r")
-		r.wait("[ Close ]")
+		r.send("jjjjjj")
+		r.wait("30 min") // the pane shows the check under the cursor
 		has(t, r.frame(), "30 min", "Before the first failed try at")
 		for i, l := range rows(r.frame()) {
 			if n := len([]rune(l)); n != sz[0] {
 				t.Fatalf("%d wide: row %d has %d cells", sz[0], i, n)
 			}
 		}
-		r.send("\r")
-		r.wait("↑↓ move  Enter details")
 		r.send("\x03")
 		r.finish()
 	}

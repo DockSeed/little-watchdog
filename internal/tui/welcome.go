@@ -32,7 +32,7 @@ func (t theme) dog() []string {
 	return nil
 }
 
-const welcomeText = "It keeps an eye on the machines and services you name and tells you on Telegram when one stops answering."
+const welcomeText = "It checks the hosts and web pages you name and shows what stops answering. CPU, memory and disk of this machine are on too."
 
 // drawWelcome shows the greeting; the dog stands left of the text and is left out
 // where the terminal has no room for both.
@@ -46,7 +46,7 @@ func (m *model) drawWelcome(fr *frame) {
 		textW = min(fr.iw-4, 60)
 	}
 	rows = append(rows, wrap(welcomeText, textW)...)
-	rows = append(rows, "", "First add a check, then Telegram.", "Press Enter to open the menu.")
+	rows = append(rows, "", "Press Enter to add your first check.")
 	w := textW
 	if dog {
 		w += dogMaxW + gap
@@ -67,7 +67,7 @@ func (m *model) drawWelcome(fr *frame) {
 			st = sRowDim
 		case 1:
 			st = sCat
-		case len(rows) - 2:
+		case len(rows) - 1:
 			st = sRowBold
 		}
 		fr.put(top+i, tx, l, st)

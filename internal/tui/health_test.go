@@ -44,8 +44,8 @@ func TestTelegramMenuValue(t *testing.T) {
 		beat                         bool
 		pair                         bool
 	}{
-		{"no token", "", "", "", "not set up: no alarms are sent", true, false},
-		{"half", "", "", "TELEGRAM_TOKEN=1:a\n", "TELEGRAM_CHAT_ID missing: no alarms are sent", true, false},
+		{"no token", "", "", "", "off: alarms show here and in the journal", true, false},
+		{"half", "", "", "TELEGRAM_TOKEN=1:a\n", "token set, chat not paired: no messages are sent", true, false},
 		{"pairing", "", "", "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n", "pairing in progress", true, true},
 		{"stale", "", "", "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n", "linked, service not running", false, false},
 		{"waiting", `{"err":"timeout","err_since":"` + ts + `"}`, `,"pending":["a","b"]`, "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n", "2 waiting: not reachable since " + hm(ago), true, false},
@@ -75,7 +75,8 @@ func TestTelegramMenuValue(t *testing.T) {
 				config.MarkPairing(p)
 			}
 			r := start(t, &App{Path: p, Size: sized})
-			r.wait("Telegram")
+			r.wait("Last result")
+			r.send("m")
 			r.wait(c.want)
 			r.send("\x03")
 			r.finish()
@@ -103,7 +104,8 @@ func TestHeaderHealth(t *testing.T) {
 	e := `{"err":"x","err_since":"` + time.Now().UTC().Format(time.RFC3339) + `"}`
 	r = mk("FAIL", e)
 	r.wait("1 FAIL")
-	lacks(t, r.frame(), "Telegram not reachable")
+	lacks(t, check80(t, r.frame())[0], "Telegram not reachable") // the chip counts the FAIL; the bar below still says it
+	has(t, r.frame(), "Telegram not reachable since")
 	r.send("\x03")
 	r.finish()
 	r = mk("OK", e)
@@ -113,16 +115,15 @@ func TestHeaderHealth(t *testing.T) {
 	r.finish()
 }
 
-func TestStatusShowsValueTime(t *testing.T) {
+func TestListShowsSince(t *testing.T) {
 	sf := writeState(t, ent{"cpu", "cpu", "OK", "12% (15m avg)", 0, time.Time{}, time.Time{}})
 	state.Beat(sf, time.Now())
 	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\n"), Size: sized})
-	r.send("\r")
 	r.wait("This machine")
 	rs := check80(t, r.frame())
-	has(t, rs[2], "State", "Check", "Type", "Last result", "Checked", "Since")
-	has(t, rs[4], "[OK]", "12% (15m avg)")
-	hasAt(t, rs[4], -3*time.Minute)
+	has(t, rs[1], "State", "Check", "Last result", "Since")
+	has(t, rs[3], "OK", "12% (15m avg)")
+	hasAt(t, rs[3], -29*time.Second)
 	r.send("\x03")
 	r.finish()
 }
@@ -132,15 +133,14 @@ func TestLinkingCountsAsSentMessage(t *testing.T) {
 	defer srv.Close()
 	p := aliveCfg(t, "TELEGRAM_API_URL="+srv.URL+"\n")
 	r := start(t, &App{Path: p, PollWindow: time.Minute, Size: sized})
-	r.send("jjjjj\r")
+	r.send("m\r")
 	r.wait("Bot token")
 	r.send("1:a\r")
 	r.wait("waiting until ")
 	_, rest, _ := strings.Cut(r.frame(), "/start ")
 	f.AddMessage(777, "/start "+rest[:6])
 	r.wait("Saved")
-	r.send("x")
-	r.wait("Menu")
+	r.send("xm")
 	r.wait(fmt.Sprintf("linked, last message %s", hm(time.Now())))
 	r.send("\x03")
 	r.finish()
@@ -175,7 +175,8 @@ func TestDeadmanMenuValueAndHeader(t *testing.T) {
 				cfg += "DEADMAN_URL=" + c.url + "\n"
 			}
 			r := start(t, &App{Path: newCfg(t, cfg), Size: sized})
-			r.wait("Dead-man's switch")
+			r.wait("Last result")
+			r.send("m")
 			r.wait(c.want)
 			has(t, check80(t, r.frame())[0], c.header)
 			if strings.Contains(r.out.String(), "ping-abcdef123456") {
@@ -187,21 +188,48 @@ func TestDeadmanMenuValueAndHeader(t *testing.T) {
 	}
 }
 
-// Without Telegram the header and the menu say that nobody is warned; a running service
-// without results yet is starting, not missing.
-func TestNoTelegramIsSaidAndServiceStarting(t *testing.T) {
+// Telegram off is a way to run: no word about it in the list, the details, the header or the
+// hint bar; only the menu says "off". Telegram set up and broken is a fault and stays visible.
+// A running service without results yet is starting, not missing.
+func TestTelegramOffIsQuietBrokenIsLoud(t *testing.T) {
 	sf := writeState(t, ent{"tcp", "b", "OK", "open", 0, time.Time{}, time.Time{}})
 	state.Beat(sf, time.Now())
-	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"), Size: sized})
-	r.wait("no alarms: Telegram not set up")
-	r.send("jjjjj")
-	r.wait("No alarms are sent: Telegram is not set up. Set up the bot token")
+	quiet := []string{"Telegram", "not set up", "No alarms", "no alarms"}
+	for _, size := range [][2]int{{80, 24}, {120, 30}} {
+		w, h := size[0], size[1]
+		r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"), Size: func() (int, int) { return w, h }})
+		r.wait("all OK")
+		if w == 80 {
+			r.send("\r") // the details of the check, as a view of their own
+			r.wait("Details")
+		}
+		lacks(t, r.frame(), quiet...)
+		r.send("\x1bm")
+		r.wait("off: alarms show here and in the journal")
+		r.send("\x03")
+		r.finish()
+	}
+	broken := "STATE_FILE=" + sf + "\nTCP_B=h:1\nTELEGRAM_TOKEN=1:a\n" // token, no chat: not paired
+	r := start(t, &App{Path: newCfg(t, broken), Size: func() (int, int) { return 120, 30 }})
+	r.wait("Telegram not paired")
+	has(t, flat(r.frame()), "Telegram: token set, chat not paired, so no messages are sent.") // the bar says it whatever the cursor is on
+	has(t, r.raw(), "1;38;5;220;48;5;234m Telegram not paired ")
+	r.send("jjjj") // the machine checks, then b
+	r.wait("Type      tcp")
+	has(t, r.frame(), "Telegram  chat not paired. m, Telegram pairs it.")
+	r.send("\x03")
+	r.finish()
+	withTG(t, sf, `{"err":"timeout","err_since":"`+time.Now().UTC().Format(time.RFC3339)+`"}`)
+	r = start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"), Size: func() (int, int) { return 120, 30 }})
+	r.wait("Telegram not reachable")
+	has(t, flat(r.frame()), "Telegram not reachable since")
+	r.send("jjjj")
+	r.wait("Type      tcp")
+	has(t, r.frame(), "Telegram  not reachable since")
 	r.send("\x03")
 	r.finish()
 	r = start(t, &App{Path: aliveCfg(t, "TCP_B=h:1\n"), Size: sized})
-	r.wait("Dead-man's switch")
-	r.send("\r")
-	r.wait(starting)
+	r.wait("no result yet")
 	lacks(t, r.frame(), "Is the service running?")
 	r.send("\x03")
 	r.finish()

@@ -26,30 +26,31 @@ func TestEveryIsTheShortFormTheConfigReads(t *testing.T) {
 
 func TestSystemChecksFormKeepsALongWindowSavable(t *testing.T) {
 	r, p := sysRig(t, "CPU_WINDOW=1h30m\n")
-	r.send("\r")
+	r.send("e")
 	r.wait("Percent")
 	has(t, r.frame(), "1h30m")
-	r.send("\r\r") // Save without touching the window
+	r.send("\r\r\r") // Save without touching the window
 	r.wait("Saved")
 	if got := read(t, p); !strings.Contains(got, "CPU_WINDOW=1h30m\n") {
 		t.Fatal(got)
 	}
 	r.send("x")
-	r.wait("Menu")
+	r.wait("Last result")
 	r.send("\x03")
 	r.finish()
 }
 
-func TestDiskWithoutPathsIsOffAndSpaceTurnsItOnWithRoot(t *testing.T) {
+func TestDiskWithoutPathsIsOffAndTheMaskTurnsItOnWithRoot(t *testing.T) {
 	r, p := sysRig(t, "DISK_PATHS=\n")
 	has(t, check80(t, r.frame())[5], "disk", "off")
-	r.send("jj ")
-	r.wait("disk is on.")
-	got := read(t, p)
-	if !strings.Contains(got, "DISK_PATHS=/\n") || strings.Contains(got, "DISK_MIN_FREE_PCT=10") && false {
+	r.send("jje \r\r") // Check: on, Percent, Enter
+	r.wait("disk limit saved.")
+	if got := read(t, p); !strings.Contains(got, "DISK_PATHS=/\n") {
 		t.Fatal(got)
 	}
-	has(t, check80(t, r.frame())[5], "alarm below 10% free")
+	r.send("x")
+	r.wait("Last result")
+	has(t, check80(t, r.frame())[5], "disk", "77% free")
 	r.send("\x03")
 	r.finish()
 }
@@ -60,9 +61,9 @@ func TestInvalidConfigShowsTheRealErrorAndAHeaderChip(t *testing.T) {
 	r.wait("config invalid")
 	rs := check80(t, r.frame())
 	has(t, rs[0], "config invalid")
-	has(t, rs[4], "Remove check", "config line 4: CPU_MAX_PCT: invalid value (expected")
+	has(t, rs[1], "Config is invalid: config line 4: CPU_MAX_PCT: invalid value (expected")
 	has(t, r.raw(), "1;38;5;203;48;5;234m config invalid ")
-	r.send("jj") // Remove check
+	r.send("m")
 	r.wait("Fix ")
 	has(t, r.frame(), "config line 4: CPU_MAX_PCT")
 	r.send("\x03")
@@ -81,20 +82,20 @@ func TestDaemonNotRunningBeatsInvalidConfigChip(t *testing.T) {
 
 func TestDeadmanHintDoesNotCallEmptyOff(t *testing.T) {
 	r := start(t, &App{Path: aliveCfg(t, "DEADMAN_URL=https://hc.example/p\n"), Size: sized})
-	r.send("jjjjjj\r")
+	r.send("mj\r")
 	r.wait("Pinged once now")
 	has(t, r.frame(), "Empty keeps the current URL, type off", "to switch it off.")
 	lacks(t, r.frame(), "Empty = off")
 	r.send("\x1b")
-	r.wait("Menu")
+	r.wait("Notifications")
 	r.send("\x03")
 	r.finish()
 	r = start(t, &App{Path: aliveCfg(t, ""), Size: sized})
-	r.send("jjjjjj\r")
-	r.wait("Healthchecks ping URL")
+	r.send("mj\r")
+	r.wait("Ping URL of a Healthchecks check")
 	lacks(t, r.frame(), "Empty = off", "Empty keeps")
 	r.send("\x1b")
-	r.wait("Menu")
+	r.wait("Notifications")
 	r.send("\x03")
 	r.finish()
 }
@@ -117,12 +118,11 @@ func TestConflictIsShownInMenuAndHeader(t *testing.T) {
 		state.Beat(sf, time.Now())
 		r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"), Size: sized})
 		r.wait("/status not working")
-		rs := check80(t, r.frame())
-		has(t, rs[0], "/status not working")
-		has(t, rs[7], "Telegram", want)
+		has(t, check80(t, r.frame())[0], "/status not working")
 		has(t, r.raw(), "1;38;5;203;48;5;234m /status not working ")
-		r.send("jjjjj")
+		r.send("m")
 		r.wait("one reader only")
+		has(t, r.frame(), "Telegram", want)
 		r.send("\x03")
 		r.finish()
 	}
@@ -134,9 +134,10 @@ func TestFootprintLineFitsAndIsRight(t *testing.T) {
 	withKey(t, sf, "footprint", `{"started":"`+at.Add(-3*time.Hour).UTC().Format(time.RFC3339)+`","at":"`+at.UTC().Format(time.RFC3339)+`","writes":12,"rss_kb":6144,"cpu_s":10.8}`)
 	state.Beat(sf, time.Now())
 	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"), Size: sized})
+	r.send("mjj\r") // Settings
 	r.wait("little-wd: 6 MB RAM")
-	rs := check80(t, r.frame())
-	has(t, rs[18], "little-wd: 6 MB RAM · 0.1% CPU · 4.0 disk writes/h · up 3 h")
+	check80(t, r.frame())
+	has(t, r.frame(), "little-wd: 6 MB RAM · 0.1% CPU · 4.0 disk writes/h · up 3 h")
 	r.send("\x03")
 	r.finish()
 }
@@ -148,9 +149,10 @@ func TestFootprintLineInRAMMode(t *testing.T) {
 	state.Beat(sf, time.Now())
 	t.Setenv("RUNTIME_DIRECTORY", filepath.Dir(sf)) // as the unit's RuntimeDirectory= sets it
 	r := start(t, &App{Path: newCfg(t, "STATE_IN_RAM=yes\nTCP_B=h:1\n"), Size: sized})
+	r.send("mjj\r") // Settings
 	r.wait("little-wd: 6 MB RAM")
-	rs := check80(t, r.frame())
-	has(t, rs[18], "little-wd: 6 MB RAM · 0.1% CPU · state in RAM, no disk writes · up 3 h")
+	check80(t, r.frame())
+	has(t, r.frame(), "little-wd: 6 MB RAM · 0.1% CPU · state in RAM, no disk writes · up 3 h")
 	lacks(t, r.frame(), "writes/h")
 	r.send("\x03")
 	r.finish()

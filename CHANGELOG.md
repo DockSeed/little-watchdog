@@ -9,20 +9,64 @@
   (`journalctl -u little-watchdog`) instead of Telegram, and nothing is sent to the Telegram API.
   Before, it ran no check at all and only logged `TELEGRAM_TOKEN: required`. Only one of the two
   set is logged as a warning and sends nothing either.
-- `little-wd` says when no alarms are sent: "not set up: no alarms are sent" next to Telegram in
-  the menu, "no alarms: Telegram not set up" in the header.
-- The first start no longer opens Add check and then Telegram on its own: Enter or Esc on the
-  welcome screen opens the menu, with the cursor on Add check.
+- Without Telegram `little-wd` stays quiet about it: the menu says "off: alarms show here and in
+  the journal", nothing in the header, the list, the details or the bottom line. A Telegram that
+  is set up and does not work is still shown: "Telegram not reachable", "Telegram not paired" or
+  "Telegram token missing" in the header, and a Telegram line in the details.
+- After the first check of a fresh start, `little-wd` asks once: Set up Telegram, or No, show
+  here only. Nothing is stored for the second answer; the config file exists from then on.
+- The welcome screen no longer names Telegram. It says in two sentences what the program does.
+- The State column has three words: `OK`, `FAIL` and `checking` (no result yet, or the last try
+  failed and `FAIL` is not shown yet). The counters ("1 of 3 tries", "1 of 2 good tries") and the
+  warm-up are one sentence in the details; the header counts `N checking` and `N FAIL`. The
+  details' "Verdict" and "Recovery" lines are gone.
+- Add check has a fifth kind, This machine: CPU, memory, disk and temperature on or off, and the
+  disks (`DISK_PATHS`) in one form. The details of a machine check say it is built in.
+- `d` on a host line removes all its checks after listing them. A removed check leaves the list at
+  once, not with the service's next round.
+- Settings: Check every, Alarm after and All-clear after first; Timeout per check and State in RAM
+  under Advanced. A Check every above the CPU window says what is allowed ("at most 15m"). What the
+  service costs (RAM, CPU, disk writes) moved from the menu to a dim line in Settings.
+- The pane no longer shows the kernel pressure values ("waited" table and curve). The 24 h curves
+  are headed "one bar = 40 min, highest value".
+- The result of Add check says the important note first and in shorter sentences; the Telegram and
+  dead-man's switch forms say where the token comes from and what the switch is for, instead of
+  pointing at `docs/setup.md`.
+- The first start no longer opens Add check and then Telegram on its own: Enter on the welcome
+  screen opens Add check, Esc shows the list.
 - In Add check, `host:port` without a scheme is now a TCP port check (`TCP_`, OK when the
   connection opens) and no longer a lenient web check. `http://host:port` and addresses with a
   path stay web checks. Several ports in one address, `nas.lan:22,80,443`, make one TCP check
   each; the form shows one result line per check. Existing `HTTP_` lines are not changed.
-- In Add check, Enter on an empty address goes back to the menu instead of showing
-  "Error: Address: type an address", also before the first save.
-- An empty Status while the service runs says "Checks are starting, the first results appear
-  within a minute." instead of asking whether the service runs.
-- The screen uses the full terminal width again instead of ending at 160 columns in the middle;
-  the name column stays at most 52 wide, as it was at 160 columns.
+- Add check asks first "What do you want to watch?": Host, TCP port, HTTP(S) or Ping. Each has a
+  short form with only the fields it needs. A Host is one address with Ping (or "alive via TCP
+  port" for a machine that blocks ping, the `HOST_` check) and a list of TCP ports; HTTP(S) can
+  require a 2xx status and a text on the page (`contains=`). Names with several ports stay
+  `NAS 22`, `NAS 80`. At most 20 ports at once.
+- Add check no longer saves at once. The checks run once, each with a result line, and only
+  Save writes the config; Back returns to the fields, Discard writes nothing. A failed check can
+  be saved with Save anyway. After a mistake the cursor is in the field that is wrong. Enter on an
+  empty address is an error again, as the type is already chosen.
+- `e` edits the check under the cursor in the same form, filled in. The same name keeps
+  the key and so the history; a new name makes a new check and the form says so before Save. A
+  line with an option the form cannot show (`future=1`) is not edited: the form names the line.
+- `a` on a check or host with an address opens the TCP port form with the address filled in.
+- A check without a result yet says "checking, no result yet. The service runs the check within
+  1m." (the configured interval); with the service down it says so and how to start it.
+- `little-wd` opens on the list of checks, not on a menu. From 100 columns the list stands on the
+  left and the details of the line under the cursor on the right (they follow the cursor); the
+  masks (Add check, edit, Settings, Telegram, Dead-man's switch) and the help open in the right
+  column beside the list, not as a dialog over an empty frame. Below 100 columns, Enter,
+  `a`, `m` and `?` take the whole screen and Esc comes back. Hosts with their checks come before
+  single checks. Input fields stop at 40 columns.
+- Keys on the list: `a` add, `e` edit, `d` remove (asks first, replaces the Remove check screen),
+  `m` menu (Telegram, Dead-man's switch, Settings, Quit), `q` quit (asks first), `?` help. Esc is
+  back or close everywhere and never quits. The System checks screen is gone: this machine's
+  checks are lines of the list, `e` opens the limit with the choice Check: on or off.
+- Add check: the "Alive port" field shows only for "alive via TCP port"; the choice "nothing"
+  is "no alive check". Before Save, the form says when the same target is watched already, and
+  when an edit left a name that still spells the old port or address, with "Rename and save".
+- The screen uses the full terminal width again instead of ending at 160 columns in the middle.
 
 ### Fixed
 

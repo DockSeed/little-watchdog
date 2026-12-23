@@ -5,7 +5,6 @@ package tui
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -14,185 +13,87 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/DockSeed/little-watchdog/internal/checks"
 	"github.com/DockSeed/little-watchdog/internal/state"
 )
 
-// panelMin is the terminal width from which the menu and Status get the side panel.
-const panelMin = 120
-
-// sysEvery is how often the panel re-reads /proc: the cadence of loadavg, so an idle
+// sysEvery is how often the pane re-reads /proc: the cadence of loadavg, so an idle
 // screen is redrawn at most this often. A var for the tests.
 var sysEvery = 5 * time.Second
 
-// panelSplit divides the inner width iw into the status table and the panel (pw 0 = no panel).
-// The separator takes the one column between them.
-func panelSplit(w, iw int) (tw, pw int) {
-	if w < panelMin {
-		return iw, 0
+// drawDetails is the pane that follows the cursor: the check (or host) under it at the top,
+// and this machine right below, if there is room for it.
+func (m *model) drawDetails(fr *frame, now time.Time) {
+	w := min(fr.iw-1, maxDetail) // one cell of air after the separator
+	var top func(curves bool, n int) []prow
+	switch r, ok := m.cur(); {
+	case !ok:
+		top = func(bool, int) []prow { return m.emptyBlock() }
+	case r.host != "":
+		top = func(bool, int) []prow { return m.hostBlock(r, now, w) }
+	default:
+		top = func(curves bool, n int) []prow { return m.checkBlock(now, w, n, curves) }
 	}
-	pw = min(max(iw*2/5, 44), 64)
-	return iw - pw - 1, pw
-}
-
-// drawStatusPage is the Status screen: the table, and on a wide terminal the side panel.
-func (m *model) drawStatusPage(fr *frame, now time.Time) string {
-	tw, pw := panelSplit(fr.w, fr.iw)
-	if _, ents := m.statusRows(); pw == 0 || m.snap.cfg == nil || len(ents) == 0 { // nothing to show beside it
-		return m.drawStatus(fr, now)
-	}
-	tf := *fr
-	tf.iw = tw
-	hint := m.drawStatus(&tf, now)
-	sx := fr.ix + tw
-	for y := 0; y < fr.ih; y++ {
-		fr.cv.text(sx, fr.iy+y, fr.th.g.v, sBox)
-	}
-	pf := *fr
-	pf.ix, pf.iw = sx+1, pw
-	m.drawPanel(&pf, now)
-	return hint
-}
-
-// drawMenuPage is the menu, and on a wide terminal the panel with what needs a look.
-func (m *model) drawMenuPage(fr *frame, now time.Time) string {
-	tw, pw := panelSplit(fr.w, fr.iw)
-	if _, ents := m.statusRows(); pw == 0 || m.snap.cfg == nil || len(ents) == 0 {
-		return m.drawMenu(fr)
-	}
-	tf := *fr
-	tf.iw = tw
-	hint := m.drawMenu(&tf)
-	sx := fr.ix + tw
-	for y := 0; y < fr.ih; y++ {
-		fr.cv.text(sx, fr.iy+y, fr.th.g.v, sBox)
-	}
-	pf := *fr
-	pf.ix, pf.iw = sx+1, pw
-	m.drawLook(&pf, now)
-	return hint
-}
-
-// drawLook lists the failing and unstable checks at the top and this machine at the bottom.
-func (m *model) drawLook(fr *frame, now time.Time) {
-	w := fr.iw - 2 // one cell of air on each side
-	top := m.lookBlock(now, w)
-	sys := m.machineBlock(now, w, true)
-	if len(top)+1+len(sys) > fr.ih { // no room for the curves: the machine block without them
+	// the curves are the first thing to give way on a low terminal
+	t, sys := top(true, 6), m.machineBlock(now, w, true)
+	fits := func() bool { return len(t)+1+len(sys) <= fr.ih }
+	if !fits() {
 		sys = m.machineBlock(now, w, false)
 	}
-	if len(top)+1+len(sys) > fr.ih { // the checks come first; the machine block goes as a whole
-		sys = nil
+	if !fits() {
+		t = top(false, 3)
 	}
-	if len(top) > fr.ih && fr.ih > 0 { // still too long: cut the list and say where the rest is
-		top = append(top[:fr.ih-1], prow{{"more in Status", sRowDim}})
+	if !fits() { // low terminal: target and result on one line first
+		t = top(false, 1)
 	}
-	for i, r := range top {
+	if !fits() { // still too low: the machine block goes as a whole, never half
+		t, sys = top(true, 3), nil
+		if len(t) > fr.ih {
+			t = top(false, 3)
+		}
+	}
+	for i, r := range t {
 		fr.prow(i, r)
 	}
-	y0 := fr.ih - len(sys)
 	for i, r := range sys {
-		fr.prow(y0+i, r)
+		fr.prow(len(t)+1+i, r)
 	}
 }
 
-// lookBlock is every FAIL, then every unstable check, each with since when and why;
-// one calm line when there is none.
-func (m *model) lookBlock(now time.Time, w int) (rs []prow) {
-	_, ents := m.statusRows()
-	if m.snap.stale {
-		rs = append(rs, prow{{"Service not running, results may be old.", sFail}}, nil)
+// maxDetail is the widest the details get: a longer line would only be harder to read.
+const maxDetail = 84
+
+// emptyBlock is the top of the pane while there is no check to show.
+func (m *model) emptyBlock() []prow {
+	if m.snap.cfg == nil {
+		return []prow{{{"Config is invalid: " + m.snap.cfgErr, sWarn}}}
 	}
-	const ind = 7 // under the name, after "[FAIL] "
-	vw := max(w-ind, 1)
-	sub := func(lines []string, st sty) {
-		for _, l := range lines {
-			rs = append(rs, prow{{strings.Repeat(" ", ind), sBg}, {l, st}})
-		}
+	return []prow{{{"Nothing to watch yet.", sCat}}, {{"Press a to add a check.", sBg}}}
+}
+
+// hostBlock is the pane of a host line: its checks and how each stands.
+func (m *model) hostBlock(r lrow, now time.Time, w int) (rs []prow) {
+	es := m.hostEnts(r)
+	rs = append(rs, prow{{r.host, sCat}}, prow{{hostSummary(es), sRowDim}}, nil)
+	nw := 10
+	for _, e := range es {
+		nw = max(nw, len([]rune(e.Name))+1)
 	}
-	var list []state.Entry
-	for _, red := range []bool{true, false} {
-		for _, e := range ents {
-			if red && e.Reported == checks.FAIL || !red && unstable(e) {
-				list = append(list, e)
-			}
-		}
-	}
-	if len(list) == 0 {
-		msg := fmt.Sprintf("All OK, %s.", plural(len(ents), "check", "checks"))
-		if n := len(ents) - m.snap.ok; n > 0 {
-			msg = fmt.Sprintf("%s OK, %d without a result yet.", plural(m.snap.ok, "check", "checks"), n)
-		}
-		return append(rs, prow{{msg, sOK}})
-	}
-	rs = append(rs, prow{{"Needs a look", sCat}})
-	for i, e := range list {
-		if i > 0 {
-			rs = append(rs, nil)
-		}
+	nw = min(nw, max(w/2, 10))
+	for _, e := range es {
 		mk, ms := m.markOf(e)
-		rs = append(rs, prow{{fmt.Sprintf("%-*s", ind, mk), ms}, {e.Name, sRowBold}})
-		if e.Reported == checks.FAIL {
-			since := e.DownSince
-			if since.IsZero() {
-				since = e.Since
-			}
-			st := fmt.Sprintf("FAIL since %s (%s)", clock(since, now), m.tries(e))
-			if e.OKs > 0 {
-				st = fmt.Sprintf("FAIL since %s, %s", clock(since, now), backText(e, m.snap.cfg.RecoverAfter))
-			}
-			sub(wrapAll(st, vw, 2), sBg)
-		} else if !e.DownSince.IsZero() {
-			sub(wrapAll(fmt.Sprintf("failing since %s (%s), not reported yet", clock(e.DownSince, now), m.tries(e)), vw, 2), sBg)
-		} else {
-			sub(wrapAll(fmt.Sprintf("last check failed (%s), not reported yet", m.tries(e)), vw, 2), sBg)
-		}
 		value := e.Value
-		if e.Detail != "" && unstable(e) {
+		if unstable(e) && e.Detail != "" {
 			value = e.Detail
 		}
-		if value != "" {
-			sub(wrapAll(value, vw, 2), sRowDim)
-		}
+		rs = append(rs, prow{{fmt.Sprintf("%-7s", mk), ms}, {fmt.Sprintf("%-*s", nw, fit(e.Name, nw-1)), sBg}, {fit(value, max(w-7-nw, 1)), sRowDim}})
 	}
 	return rs
 }
 
 // prow is one panel line: runs of text in their styles.
 type prow []seg
-
-// drawPanel draws the check under the cursor at the top and this machine at the bottom.
-func (m *model) drawPanel(fr *frame, now time.Time) {
-	w := fr.iw - 1 // one cell of air after the separator
-	// the curves are the first thing to give way on a low terminal
-	sys, top := m.machineBlock(now, w, true), m.checkBlock(now, w, 3, true)
-	fits := func() bool { return len(top)+1+len(sys) <= fr.ih }
-	if !fits() {
-		sys = m.machineBlock(now, w, false)
-	}
-	if !fits() {
-		top = m.checkBlock(now, w, 3, false)
-	}
-	if !fits() { // low terminal: target and result on one line first
-		top = m.checkBlock(now, w, 1, false)
-	}
-	if !fits() { // still too low: the machine block goes as a whole, never half
-		top, sys = m.checkBlock(now, w, 3, true), nil
-		if len(top) > fr.ih {
-			top = m.checkBlock(now, w, 3, false)
-		}
-	}
-	for i, r := range top {
-		fr.prow(i, r)
-	}
-	y0 := fr.ih - len(sys)
-	for i, r := range sys {
-		fr.prow(y0+i, r)
-	}
-}
 
 func (fr *frame) prow(y int, r prow) {
 	x := 1
@@ -234,30 +135,33 @@ func wrapAll(s string, w, n int) []string {
 // checkBlock is the panel's top: everything the state file knows about the check under the cursor.
 // Target and result take at most n lines.
 func (m *model) checkBlock(now time.Time, w, n int, curves bool) (rs []prow) {
-	_, ents := m.statusRows()
-	e := ents[min(m.scur, len(ents)-1)]
+	e, _ := m.curEnt()
 	const lw = 10
 	vw := max(w-lw, 1)
 	rs = append(rs, prow{{e.Name, sCat}})
 	rs = append(rs, labRows("Type", lw, []string{e.Type}, sBg)...)
 	if s, ok := m.target(e); ok && s.Target != "" {
-		rs = append(rs, labRows("Address", lw, wrapAll(shortTarget(s.Target), vw, min(n, 2)), sBg)...)
-	}
-	st := m.sinceText(e, now)
-	if e.Reported == checks.FAIL {
-		since := e.DownSince
-		if since.IsZero() {
-			since = e.Since
+		rs = append(rs, labRows("Address", lw, wrapAll(shortTarget(s.Target), vw, n), sBg)...)
+		if s.Contains != "" {
+			rs = append(rs, labRows("Text", lw, wrapAll(s.Contains, vw, n), sBg)...)
 		}
-		st = fmt.Sprintf("FAIL since %s (%s)", clock(since, now), m.tries(e))
 	}
-	srs := labRows("State", lw, wrapAll(st, vw, 3), sBg)
-	if rep := string(e.Reported); len(srs) > 0 && strings.HasPrefix(srs[0][1].s, rep) {
-		ms := map[checks.Status]sty{checks.OK: sOK, checks.FAIL: sFail}[e.Reported]
-		if ms == sBg {
-			ms = sRowDim
+	if isMachine(e) && m.snap.cfg != nil {
+		for _, sc := range sysChecks(m.snap.cfg) {
+			if sc.typ == e.Type {
+				rs = append(rs, labRows("Alarm", lw, wrapAll(sc.limit, vw, 2), sBg)...)
+			}
 		}
-		srs[0] = prow{srs[0][0], {rep, ms}, {strings.TrimPrefix(srs[0][1].s, rep), sBg}}
+	}
+	if isMachine(e) && !isOff(e) {
+		rs = append(rs, labRows("Note", lw, wrapAll("Built in, on from the start. e changes the limit or turns it off.", vw, 2), sRowDim)...)
+	}
+	if e.Reported == "" { // configured, no result from the daemon (yet), or switched off
+		return append(rs, labRows("State", lw, wrapAll(m.stateText(e, now), vw, 3), sRowDim)...)
+	}
+	srs := labRows("State", lw, wrapAll(m.stateText(e, now), vw, 3), sBg)
+	if word, ws := m.markOf(e); len(srs) > 0 && strings.HasPrefix(srs[0][1].s, word) {
+		srs[0] = prow{srs[0][0], {word, ws}, {strings.TrimPrefix(srs[0][1].s, word), sBg}}
 	}
 	rs = append(rs, srs...)
 	value, vs := e.Value, sBg
@@ -276,26 +180,39 @@ func (m *model) checkBlock(now time.Time, w, n int, curves bool) (rs []prow) {
 		checked = m.checked(e, now)
 	}
 	rs = append(rs, labRows("Checked", lw, []string{checked}, sBg)...)
-	tg := "no message yet"
-	switch c := m.snap.cfg; {
-	case c.Token == "" || c.ChatID == 0:
-		tg = "not set up"
-	case !e.LastMsgAt.IsZero():
-		tg = "last message " + clock(e.LastMsgAt, now)
-	}
-	rs = append(rs, labRows("Telegram", lw, []string{tg}, sBg)...)
-	if e.Reported == checks.FAIL && e.OKs > 0 {
-		rs = append(rs, prow{{fmt.Sprintf("%-*s", lw, "Recovery"), sRowDim},
-			{backText(e, m.snap.cfg.RecoverAfter), sWarn}, {" good tries after the FAIL", sBg}})
+	if tg, st := m.tgRow(e, now); tg != "" {
+		rs = append(rs, labRows("Telegram", lw, wrapAll(tg, vw, 2), st)...)
 	}
 	if curves {
 		rs = append(rs, m.fineRows(e, now, lw, w)...)
 		rs = append(rs, m.checkHistory(e, now, lw, w)...)
 	}
-	if e.NoValue {
-		rs = append(rs, labRows("Verdict", lw, wrapAll("none yet (warm-up or read error)", vw, 2), sRowDim)...)
+	if e.Help != "" { // only set while the check fails
+		rs = append(rs, prow{{"What to do", sCat}})
+		for _, l := range wrapAll(e.Help, w, 3) {
+			rs = append(rs, prow{{l, sBg}})
+		}
 	}
 	return rs
+}
+
+// tgRow is the Telegram line of the details; "" while Telegram is off, which is not worth a line.
+func (m *model) tgRow(e state.Entry, now time.Time) (string, sty) {
+	c := m.snap.cfg
+	switch {
+	case c == nil || tgOff(c):
+		return "", sBg
+	case c.TelegramGap() != "":
+		if c.TelegramGap() == "TELEGRAM_TOKEN" {
+			return "token missing. m, Telegram sets it.", sWarn
+		}
+		return "chat not paired. m, Telegram pairs it.", sWarn
+	case m.snap.tgErr() != "":
+		return "not reachable since " + clock(m.snap.tg.ErrSince, now) + ". m, Telegram.", sFail
+	case !e.LastMsgAt.IsZero():
+		return "last message " + clock(e.LastMsgAt, now), sBg
+	}
+	return "no message yet", sBg
 }
 
 // sysInfo is what the panel read from /proc; each part carries its own error text.
@@ -303,14 +220,9 @@ type sysInfo struct {
 	at      time.Time
 	load    [3]string
 	loadErr string
-	psi     [3][3]string // cpu, memory, io: avg10, avg60, avg300
-	psiErr  [3]string
-	noPSI   string // why there is no pressure, "" = there is
 	up      time.Duration
 	upErr   string
 }
-
-var psiNames = [3]string{"cpu", "memory", "io"}
 
 func (m *model) procRoot() string {
 	if m.a.Proc != "" {
@@ -345,21 +257,6 @@ func (m *model) readSys(now time.Time) *sysInfo {
 	} else {
 		s.up = time.Duration(v * float64(time.Second))
 	}
-	for i, n := range psiNames {
-		b, err := readProc(filepath.Join(root, "pressure", n), buf)
-		if os.IsNotExist(err) || errors.Is(err, syscall.EOPNOTSUPP) {
-			s.noPSI = "no PSI (kernel or psi=0)"
-			if s.loadErr == "not found" { // not even loadavg: a container or a restricted /proc
-				s.noPSI = "/proc limited"
-			}
-			break
-		}
-		if err != nil {
-			s.psiErr[i] = procErr(err)
-			continue
-		}
-		s.psi[i], s.psiErr[i] = parsePSI(b)
-	}
 	m.sys = s
 	return &m.sys
 }
@@ -378,24 +275,6 @@ func readProc(path string, buf []byte) ([]byte, error) {
 	return buf[:n], err
 }
 
-// parsePSI takes avg10/avg60/avg300 from the "some" line of a pressure file.
-func parsePSI(b []byte) (v [3]string, errText string) {
-	for _, l := range bytes.Split(b, []byte("\n")) {
-		f := bytes.Fields(l)
-		if len(f) < 4 || string(f[0]) != "some" {
-			continue
-		}
-		for i, k := range []string{"avg10=", "avg60=", "avg300="} {
-			if !bytes.HasPrefix(f[i+1], []byte(k)) {
-				return v, "unexpected format"
-			}
-			v[i] = string(f[i+1][len(k):]) + "%"
-		}
-		return v, ""
-	}
-	return v, "unexpected format"
-}
-
 func procErr(err error) string {
 	switch {
 	case os.IsNotExist(err):
@@ -406,8 +285,8 @@ func procErr(err error) string {
 	return "not readable"
 }
 
-// machineBlock is the panel's bottom: load, pressure and uptime from /proc.
-// little-wd's own cost is in the menu's footer line, not here.
+// machineBlock is the panel's bottom: load and uptime from /proc, and the 24 h curves. The
+// pressure stall values (/proc/pressure) are not shown: nothing here acts on them.
 func (m *model) machineBlock(now time.Time, w int, curves bool) (rs []prow) {
 	s := m.readSys(now)
 	const lw = 16
@@ -423,22 +302,10 @@ func (m *model) machineBlock(now time.Time, w int, curves bool) (rs []prow) {
 	} else {
 		row("load 1/5/15 min", fmt.Sprintf("%s %s %s on %s", s.load[0], s.load[1], s.load[2], plural(runtime.NumCPU(), "CPU", "CPUs")), sBg)
 	}
-	if s.noPSI != "" {
-		row("waited", s.noPSI, sRowDim)
-	} else {
-		row("waited", fmt.Sprintf("%-7s%-7s%s", "10s", "60s", "5m"), sRowDim)
-		for i, l := range [3]string{"  CPU", "  RAM", "  disk"} {
-			if s.psiErr[i] != "" {
-				row(l, s.psiErr[i], sWarn)
-				continue
-			}
-			row(l, fmt.Sprintf("%-7s%-7s%s", s.psi[i][0], s.psi[i][1], s.psi[i][2]), sBg)
-		}
-	}
 	if s.upErr != "" {
-		row("up since boot", s.upErr, sWarn)
+		row("uptime", s.upErr, sWarn)
 	} else {
-		row("up since boot", upText2(s.up), sBg)
+		row("uptime", upText2(s.up), sBg)
 	}
 	if curves {
 		rs = append(rs, m.historyBlock(now, w)...)

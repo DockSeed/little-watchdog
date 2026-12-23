@@ -30,8 +30,8 @@ func TestSecretsNeverFullyShown(t *testing.T) {
 	defer web.Close()
 	url := web.URL + "/" + fakeKey
 	r := start(t, &App{Path: newCfg(t, "TELEGRAM_TOKEN="+fakeTok+"\nTELEGRAM_CHAT_ID=5\nDEADMAN_URL="+url+"\n"), Size: sized})
-	r.wait("Dead-man's switch")
-	r.send("jjjjj") // Telegram: the hint names the token
+	r.wait("Last result")
+	r.send("m") // Telegram: the hint names the token
 	r.wait("Linked: bot 123456789, …x7Q2, chat 5")
 	r.send("j")
 	r.wait("Pinging http://")
@@ -49,8 +49,8 @@ func TestSecretsNeverFullyShown(t *testing.T) {
 	r.send("\x12")
 	r.waitNot(fakeKey)
 	// the Telegram form shows the token fingerprint
-	r.send("\x1b")
-	r.wait("Menu")
+	r.send("\x1b") // Esc leads back to the menu
+	r.wait("Notifications")
 	r.send("k\r")
 	r.wait("Bot token")
 	has(t, r.frame(), "current: bot 123456789, …x7Q2 — leave empty to keep it")
@@ -58,7 +58,7 @@ func TestSecretsNeverFullyShown(t *testing.T) {
 	r.send(fakeTok)
 	waitRaw(t, r, `\*{10}`)
 	r.send("\x1b")
-	r.wait("Menu")
+	r.wait("Notifications")
 	r.send("\x03")
 	r.finish()
 	s := r.out.String()
@@ -74,7 +74,7 @@ func TestEmptyEnterKeepsTheDeadmanURL(t *testing.T) {
 	url := web.URL + "/" + fakeKey
 	p := newCfg(t, "TELEGRAM_TOKEN=1:a\nDEADMAN_URL="+url+"\n")
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("jjjjjj\r")
+	r.send("mj\r")
 	r.wait("[ Save ]")
 	r.send("\r\r")
 	r.wait("Saved")

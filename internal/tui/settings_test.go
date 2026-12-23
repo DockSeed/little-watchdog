@@ -19,21 +19,26 @@ const wipe = "\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f"
 func settingsRig(t *testing.T, cfg string) (*rig, string) {
 	p := aliveCfg(t, cfg)
 	r := start(t, &App{Path: p, Size: sized})
-	r.wait("Dead-man's switch")
-	r.send("jjjj\r")
+	r.wait("Last result")
+	r.send("mjj\r") // the menu, Settings
 	r.wait("Timeout per check")
 	return r, p
 }
 
 func TestSettingsMenuSummary(t *testing.T) {
 	r := start(t, &App{Path: aliveCfg(t, "INTERVAL=5m\nFAIL_AFTER=4\n"), Size: sized})
-	r.wait("Dead-man's switch")
+	r.wait("Last result")
+	r.send("m")
+	r.wait("Notifications")
 	rs := check80(t, r.frame())
-	has(t, rs[5], "System checks")
-	has(t, rs[6], "Settings", "every 5m, alarm after 4, all-clear after 2")
-	has(t, rs[7], "Telegram")
-	r.send("jjjj")
+	has(t, rs[0], "little-wd  › Status › Menu")
+	has(t, rs[2], "Telegram")
+	has(t, rs[3], "Dead-man's switch")
+	has(t, rs[5], "Settings", "every 5m, alarm after 4, all-clear after 2")
+	has(t, rs[6], "Quit")
+	r.send("jj")
 	r.wait("after how many rounds an alarm")
+	has(t, rs[23], "Enter open", "Esc back")
 	r.send("\x03")
 	r.finish()
 }
@@ -41,13 +46,13 @@ func TestSettingsMenuSummary(t *testing.T) {
 func TestSettingsSave(t *testing.T) {
 	r, p := settingsRig(t, "# keep\n")
 	rs := check80(t, r.frame())
-	has(t, rs[0], "little-wd  › Settings")
-	has(t, r.frame(), "Check every        1m", "Alarm after        3", "All-clear after    2", "Timeout per check  10s", "[ Save ]")
-	has(t, rs[20], "How often every check runs")
+	has(t, rs[0], "little-wd  › Status › Settings")
+	has(t, r.frame(), "Check every        1m", "Alarm after        3", "All-clear after    2", "Advanced", "Timeout per check  10s", "[ Save ]")
+	has(t, rs[21], "How often every check runs")
 	r.send("\x1b[B")
-	r.wait("Failed rounds in a row before a Telegram alarm")
+	r.wait("Failed tries in a row before a check shows FAIL")
 	r.send("\x1b[B")
-	r.wait("Good rounds in a row after an alarm before the all-clear")
+	r.wait("Good tries in a row before a FAIL clears")
 	r.send("\x1b[B")
 	r.wait("counts as failed")
 	r.send("\x1b[A\x1b[A\x1b[A" + wipe + "2m\r" + wipe + "5\r\r\r\r")
@@ -56,8 +61,8 @@ func TestSettingsSave(t *testing.T) {
 	if !strings.Contains(got, "# keep\nINTERVAL=2m\nFAIL_AFTER=5\n") || strings.Contains(got, "RECOVER_AFTER") || strings.Contains(got, "TIMEOUT") {
 		t.Fatalf("%q\n%s", got, r.frame()) // unchanged values are not written
 	}
-	has(t, r.frame(), "Settings saved to ", "applies it within one round")
-	r.send("x")
+	has(t, r.frame(), "Settings saved to ", "applies it within 2m") // the interval it was just given
+	r.send("xm")
 	r.wait("every 2m, alarm after 5, all-clear after 2")
 	r.send("\x03")
 	r.finish()
@@ -69,7 +74,7 @@ func TestSettingsRejectInvalid(t *testing.T) {
 		val, want string
 	}{
 		{0, "5s", "INTERVAL: invalid value (expected duration"},
-		{0, "20m", "CPU_WINDOW: must be at least INTERVAL"},
+		{0, "20m", "Check every: 20m is too long, at most 15m."},
 		{1, "0", "FAIL_AFTER: invalid value (expected integer"},
 		{2, "x", "RECOVER_AFTER: invalid value (expected integer"},
 		{3, "11m", "TIMEOUT: invalid value (expected duration"},
@@ -99,7 +104,7 @@ func TestSettingsLocked(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	r := start(t, &App{Path: p, Size: sized})
 	r.wait("read-only")
-	r.send("jjjj")
+	r.send("mjj")
 	r.wait("Needs group little-wd")
 	r.send("\r")
 	r.wait("Any key back")
@@ -112,9 +117,9 @@ func TestSettingsLocked(t *testing.T) {
 
 func TestSettings60x20(t *testing.T) {
 	r := start(t, &App{Path: aliveCfg(t, ""), Size: func() (int, int) { return 60, 20 }})
-	r.wait("Dead-man's switch")
+	r.wait("Last result")
 	check(t, r.frame(), 60, 20)
-	r.send("jjjj\r")
+	r.send("mjj\r")
 	r.wait("Timeout per check")
 	has(t, r.frame(), "Check every", "All-clear after", "[ Save ]", "How often every check runs")
 	check(t, r.frame(), 60, 20)
@@ -140,7 +145,7 @@ func TestDeadmanEvery(t *testing.T) {
 	defer srv.Close()
 	p := aliveCfg(t, "DEADMAN_URL="+srv.URL+"/p\n")
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("jjjjjj\r")
+	r.send("mj\r")
 	r.wait("[ Save ]")
 	has(t, r.frame(), "Every     2m")
 	r.send("\r")
@@ -155,7 +160,7 @@ func TestDeadmanEvery(t *testing.T) {
 	if got := read(t, p); !strings.Contains(got, "DEADMAN_EVERY=5m\n") || !strings.Contains(got, "DEADMAN_URL="+srv.URL+"/p\n") {
 		t.Fatal(got)
 	}
-	r.send("x")
+	r.send("xm")
 	r.wait("every 5m")
 	r.send("\x03")
 	r.finish()
@@ -164,9 +169,9 @@ func TestDeadmanEvery(t *testing.T) {
 func TestTempSensor(t *testing.T) {
 	const zone = "/sys/class/thermal/thermal_zone1/temp"
 	r, p := sysRig(t, "")
-	r.send("jjj\r")
+	r.send("jjje") // cpu, memory, disk, temperature
 	r.wait("Degrees C")
-	r.send("\r")
+	r.send("\r\r") // Check, Degrees C, then the sensor
 	r.wait("Empty = the hottest sensor.")
 	r.send("/etc/passwd\r")
 	r.wait("TEMP_SENSOR: expected a path under")
@@ -179,10 +184,8 @@ func TestTempSensor(t *testing.T) {
 		t.Fatal(read(t, p))
 	}
 	r.send("x")
-	r.wait("Menu")
-	r.send("\r") // System checks, cursor still on it
-	r.wait("Space turns")
-	r.send("jjj\r\r")
+	r.wait("Last result")
+	r.send("e\r\r")
 	r.wait(zone)
 	r.send(strings.Repeat("\x7f", len(zone)) + "\r") // empty: back to the hottest sensor
 	r.wait("Saved")
@@ -210,13 +213,13 @@ func TestSettingsStateInRAMSwitch(t *testing.T) {
 	r, p := settingsRig(t, "# keep\n")
 	has(t, r.frame(), "State in RAM       no")
 	r.send("\x1b[B\x1b[B\x1b[B\x1b[B")
-	r.wait("0 disk writes. no = on disk")
+	r.wait("no disk writes; a reboot loses the history")
 	r.send(wipe + "yes\r")
 	r.wait("Saved")
 	if got := read(t, p); !strings.HasSuffix(got, "# keep\nSTATE_IN_RAM=yes\n") {
 		t.Fatalf("%q", got)
 	}
-	has(t, r.frame(), "The state now lives in RAM", "a reboot loses the history", "and may repeat an", "RuntimeDirectory=", "applies it within one round")
+	has(t, r.frame(), "The state now lives in RAM", "a reboot loses the history", "and may repeat an", "RuntimeDirectory=", "applies it within 1m")
 	r.send("\x03")
 	r.finish()
 
@@ -255,7 +258,7 @@ func TestSettingsSwitchWindowIsNoFalseAlarm(t *testing.T) {
 	r.wait("Saved")
 	lacks(t, r.frame(), "does not seem to run")
 	r.send("x")
-	r.wait("every 1m")
+	r.wait("Last result")
 	lacks(t, r.frame(), "service not running")
 	r.send("\x03")
 	r.finish()
@@ -264,14 +267,14 @@ func TestSettingsSwitchWindowIsNoFalseAlarm(t *testing.T) {
 	sf := filepath.Join(ram, "state.json")
 	state.Beat(sf, time.Now())
 	r = start(t, &App{Path: newCfg(t, "STATE_IN_RAM=yes\nSTATE_FILE="+filepath.Join(t.TempDir(), "disk.json")+"\n"), Size: sized})
-	r.wait("Dead-man's switch")
-	r.send("jjjj\r")
+	r.wait("Last result")
+	r.send("mjj\r")
 	r.wait("Timeout per check")
 	r.send("\x1b[B\x1b[B\x1b[B\x1b[B" + wipe + "no\r")
 	r.wait("Saved")
 	lacks(t, r.frame(), "does not seem to run")
 	r.send("x")
-	r.wait("every 1m")
+	r.wait("Last result")
 	lacks(t, r.frame(), "service not running")
 	r.send("\x03")
 	r.finish()

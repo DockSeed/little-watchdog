@@ -119,7 +119,16 @@ func writeAtomic(path string, b []byte) error {
 	if err := t.Close(); err != nil {
 		return err
 	}
-	return os.Rename(t.Name(), path)
+	if err := os.Rename(t.Name(), path); err != nil {
+		return err
+	}
+	// Sync the directory so the rename survives a power cut. The error is ignored: the file is
+	// already replaced, and some filesystems (network, FUSE) refuse directory fsync.
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // Save writes atomically with mode 0660 (group from the setgid directory); the first save keeps the old file as .bak.
@@ -135,13 +144,12 @@ func (f *File) Save() error {
 		if string(old) != f.base {
 			return ErrChanged
 		}
-	}
-	if f.existed && !f.backed {
-		old, _ := os.ReadFile(f.Path)
-		if err := writeAtomic(f.Path+".bak", old); err != nil {
-			return err
+		if !f.backed {
+			if err := writeAtomic(f.Path+".bak", old); err != nil {
+				return err
+			}
+			f.backed = true
 		}
-		f.backed = true
 	}
 	if err := writeAtomic(f.Path, []byte(f.Text())); err != nil {
 		return err
@@ -164,4 +172,23 @@ func (f *File) Get(key string) (string, bool) {
 		}
 	}
 	return v, ok
+}
+
+// Replace puts key=val where the line of old is, so a changed check keeps its place;
+// without a line for old it appends. A duplicated old keeps only its last line.
+func (f *File) Replace(old, key, val string) {
+	var at []int
+	for i, l := range f.lines {
+		if k, _, ok := strings.Cut(strings.TrimSpace(l), "="); ok && !strings.HasPrefix(k, "#") && strings.TrimSpace(k) == old {
+			at = append(at, i)
+		}
+	}
+	if len(at) == 0 {
+		f.lines = append(f.lines, key+"="+val)
+		return
+	}
+	f.lines[at[len(at)-1]] = key + "=" + val
+	for j := len(at) - 2; j >= 0; j-- {
+		f.lines = append(f.lines[:at[j]], f.lines[at[j]+1:]...)
+	}
 }

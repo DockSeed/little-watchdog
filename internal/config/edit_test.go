@@ -28,6 +28,16 @@ func TestFileEdit(t *testing.T) {
 	if f.Text() != want {
 		t.Fatalf("%q", f.Text())
 	}
+	// Replace keeps the place of the line, under a new key too; without the old key it appends
+	f.Replace("HTTP_A", "HTTP_B", "http://b")
+	f.Replace("HTTP_NEW", "HTTP_NEW", "http://n2")
+	f.Replace("HTTP_GONE", "HTTP_C", "http://c")
+	if got := "# top\nTELEGRAM_TOKEN=1:a\n# HTTP_OLD=commented\nHTTP_B=http://b\n\nHTTP_NEW=http://n2\nHTTP_C=http://c\n"; f.Text() != got {
+		t.Fatalf("%q", f.Text())
+	}
+	f.Replace("HTTP_B", "HTTP_A", "http://a2")
+	f.Replace("HTTP_NEW", "HTTP_NEW", "http://n contains=x")
+	f.Remove("HTTP_C")
 	if err := f.Save(); err != nil {
 		t.Fatal(err)
 	}

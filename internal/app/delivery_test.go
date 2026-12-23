@@ -6,6 +6,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -216,5 +217,105 @@ func TestStateFileCarriesTelegramOutcome(t *testing.T) {
 	st, _ = state.ReadAll(a.Cfg.StateFile)
 	if tg = st.Telegram; tg == nil || tg.Err != "" || tg.LastOKAt.IsZero() {
 		t.Fatalf("%+v", tg)
+	}
+}
+
+func TestLateMessageNamesTheEventTime(t *testing.T) {
+	f, srv := testfake.Start(tok)
+	defer srv.Close()
+	var buf bytes.Buffer
+	a, s := newApp(t, srv.URL, "", &buf)
+	cur := time.Date(2026, 11, 3, 10, 0, 0, 0, time.Local)
+	a.Now = func() time.Time { return cur }
+	ctx := context.Background()
+	a.Cycle(ctx)
+	f.Set(func(f *testfake.Telegram) { f.Fail = true })
+	s.fail("HTTP 502")
+	a.Cycle(ctx)
+	cur = cur.Add(time.Minute)
+	a.Cycle(ctx) // second failure: the alarm is queued, Telegram is down
+	if len(f.Texts()) != 0 || len(a.Eng.PendingMessages()) != 1 {
+		t.Fatalf("%q", f.Texts())
+	}
+	cur = cur.Add(5 * time.Minute)
+	f.Set(func(f *testfake.Telegram) { f.Fail = false })
+	a.Cycle(ctx)
+	got := f.Texts()
+	if len(got) != 1 || !strings.HasSuffix(got[0], "HTTP 502. (sent late, event at 10:01)") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestMessageWithinTwoMinutesIsNotLate(t *testing.T) {
+	a := &App{Now: func() time.Time { return time.Date(2026, 11, 3, 10, 2, 0, 0, time.Local) }}
+	at := time.Date(2026, 11, 3, 10, 0, 0, 0, time.Local)
+	if got := a.late("x", at); got != "x" {
+		t.Fatalf("%q", got)
+	}
+	if got := a.late("x", time.Time{}); got != "x" {
+		t.Fatalf("unknown time: %q", got)
+	}
+	a.Now = func() time.Time { return at.Add(2*time.Minute + time.Second) }
+	if got := a.late("x", at); got != "x (sent late, event at 10:00)" {
+		t.Fatalf("%q", got)
+	}
+	a.Now = func() time.Time { return at.Add(30 * time.Hour) }
+	if got := a.late("x", at); got != "x (sent late, event at Nov 3 10:00)" {
+		t.Fatalf("other day: %q", got)
+	}
+}
+
+func TestNoticesCarryNoClockPrefix(t *testing.T) {
+	f, srv := testfake.Start(tok)
+	defer srv.Close()
+	var buf bytes.Buffer
+	a, _ := newApp(t, srv.URL, "", &buf)
+	a.notify("testhost: hello")
+	a.Deliver(context.Background())
+	if got := f.Texts(); len(got) != 1 || got[0] != "testhost: hello" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestStartMessageIsRetriedUntilItGoesOut(t *testing.T) {
+	f, srv := testfake.Start(tok)
+	defer srv.Close()
+	f.Set(func(f *testfake.Telegram) { f.Fail = true })
+	var buf bytes.Buffer
+	a, _ := newApp(t, srv.URL, "", &buf)
+	a.Cfg.Interval = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- a.Run(ctx) }()
+	waitFor(t, func() bool {
+		var n int
+		f.Set(func(f *testfake.Telegram) { n = f.SendCount })
+		return n >= 3
+	})
+	f.Set(func(f *testfake.Telegram) { f.Fail = false })
+	waitFor(t, func() bool { return len(f.Texts()) > 0 })
+	cancel()
+	<-done
+	if got := f.Texts(); !strings.Contains(got[0], "watching 1 check (<b>http:web</b>)") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestCancelledSendIsNoTelegramProblem(t *testing.T) {
+	f, srv := testfake.Start(tok)
+	defer srv.Close()
+	f.Set(func(f *testfake.Telegram) { f.SendDelay = 5 * time.Second })
+	var buf bytes.Buffer
+	a, _ := newApp(t, srv.URL, "", &buf)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+	if err := a.send(ctx, "x"); err == nil {
+		t.Fatal("expected an error")
+	}
+	path := filepath.Join(t.TempDir(), "s.json")
+	a.Eng.Save(path)
+	st, _ := state.ReadAll(path)
+	if st.Telegram == nil || st.Telegram.Err != "" || strings.Contains(buf.String(), "rejects") {
+		t.Fatalf("a send cut short by shutdown was counted: %+v %s", st.Telegram, buf.String())
 	}
 }

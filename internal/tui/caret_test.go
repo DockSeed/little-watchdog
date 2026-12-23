@@ -18,8 +18,7 @@ func carets(raw string) (n int) { return len(regexp.MustCompile(caretSGR).FindAl
 func addRig(t *testing.T, a *App) *rig {
 	a.Size = sized
 	r := start(t, a)
-	r.send("j\r")
-	r.wait("Save and check")
+	openAdd(r, kPing)
 	return r
 }
 
@@ -54,12 +53,12 @@ func TestCaretInEmptyFieldAfterTypingAndMovingLeft(t *testing.T) {
 func TestCaretOnlyInTheFocusedField(t *testing.T) {
 	r := addRig(t, &App{Path: newCfg(t, "TELEGRAM_TOKEN=1:a\n")})
 	r.send("ab\x1b[B") // Name field focused, Address unfocused
-	r.wait("Optional, any text")
+	r.wait("Optional. Shown in the list")
 	if carets(r.raw()) != 1 || regexp.MustCompile(`ab`+caretSGR).MatchString(r.raw()) {
 		t.Fatalf("caret stays in the Address field: %q", r.raw())
 	}
-	r.send("\x1b[B") // Save and check: a button
-	r.wait("[ Save and check ]")
+	r.send("\x1b[B") // Check: a button
+	r.wait("[ Check ]")
 	for i := 0; i < 400 && carets(r.raw()) != 0; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}

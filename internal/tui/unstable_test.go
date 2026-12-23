@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DockSeed/little-watchdog/internal/checks"
+	"github.com/DockSeed/little-watchdog/internal/config"
 	"github.com/DockSeed/little-watchdog/internal/state"
 )
 
@@ -29,24 +31,21 @@ func shaky(t *testing.T) string {
 
 func TestStatusListShowsIntermediateStates(t *testing.T) {
 	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+shaky(t)+"\nHTTP_NAS=http://b/\nHTTP_PHOTOS=http://p/\nTCP_DNS=h:53\n"), Size: sized})
-	r.wait("Dead-man's switch")
-	rs := check80(t, r.frame())
-	has(t, rs[2], "Status", "1 FAIL: photos, 1 unstable")
-	has(t, rs[0], "1 FAIL")
-	r.send("\r")
 	r.wait("Services")
 	f := r.frame()
-	check80(t, f)
-	has(t, f, "[2/3]   nas", "no answer within 10 s", "[FAIL]  photos", "back 1/2", "HTTP 502", "[OK]")
-	r.send("jj") // the bar moves off the rows to look at
+	rs := check80(t, f)
+	has(t, rs[0], "1 FAIL")
+	has(t, f, "checking nas", "no answer within 10 s", "FAIL     photos", "HTTP 502", "OK")
+	lacks(t, f, "[2/3]", "back 1/2")
+	r.send("jjjjjj") // the bar moves off the rows to look at
 	r.wait("dns: OK")
 	raw := r.raw()
-	has(t, raw, "1;38;5;220;48;5;234m[2/3]", "1;38;5;220;48;5;234mback 1/2", "1;38;5;203;48;5;234m[FAIL]")
+	has(t, raw, "1;38;5;220;48;5;234mchecking", "1;38;5;203;48;5;234mFAIL")
 	r.send("\x03")
 	r.finish()
 }
 
-func TestUnstableMenuValueAndHeader(t *testing.T) {
+func TestUnstableHeader(t *testing.T) {
 	sf := writeState(t,
 		ent{"http", "nas", "OK", "x", 1, time.Time{}, time.Time{}},
 		ent{"tcp", "dns", "OK", "open", 0, time.Time{}, time.Time{}},
@@ -54,18 +53,59 @@ func TestUnstableMenuValueAndHeader(t *testing.T) {
 		ent{"tcp", "dns3", "OK", "open", 0, time.Time{}, time.Time{}})
 	state.Beat(sf, time.Now())
 	p := newCfg(t, "STATE_FILE="+sf+"\nHTTP_NAS=http://b/\nTCP_DNS=h:53\n")
-	for _, c := range []struct{ term, sgr string }{{"xterm-256color", "1;38;5;220;48;5;234m 1 unstable"}, {"linux", "1;93;40m 1 unstable"}} {
+	for _, c := range []struct{ term, sgr string }{{"xterm-256color", "1;38;5;220;48;5;234m 1 checking"}, {"linux", "1;93;40m 1 checking"}} {
 		r := start(t, &App{Path: p, Size: sized, Getenv: env("TERM", c.term, "LANG", "C.UTF-8")})
-		r.wait("3 OK, 1 unstable: nas")
-		has(t, check80(t, r.frame())[0], "1 unstable")
+		r.wait("1 checking")
+		has(t, check80(t, r.frame())[0], "1 checking")
 		has(t, r.raw(), c.sgr)
 		r.send("\x03")
 		r.finish()
 	}
 	r := start(t, &App{Path: p, Size: sized, Getenv: env("TERM", "dumb")})
-	r.wait("3 OK, 1 unstable: nas")
-	r.send("\r")
-	r.wait("[1/3]   nas")
+	r.wait("checking nas")
 	r.send("\x03")
 	r.finish()
+}
+
+// Every internal state of a check, as the list says it (one word) and the details say it (one
+// sentence with the counters). Counters and warm-up are never in the list.
+func TestStateWordAndSentence(t *testing.T) {
+	now := time.Date(2026, 11, 14, 9, 0, 0, 0, time.Local)
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 14, h, m, 0, 0, time.Local) }
+	cfg := config.Defaults() // FailAfter 3, RecoverAfter 2, Interval 60s
+	for _, c := range []struct {
+		name  string
+		e     state.Entry
+		stale bool
+		word  string
+		st    sty
+		text  string
+	}{
+		{"no result yet", state.Entry{}, false, "checking", sRowDim, "checking, no result yet. The service runs the check within 1m."},
+		{"no result, service down", state.Entry{}, true, "", sRowDim, "no result: the service is not running. Start it: sudo systemctl start little-watchdog"},
+		{"off", state.Entry{ID: offID + "temp"}, false, "", sRowDim, "off, not checked, no alarms. Press e to turn it on."},
+		{"warm-up", state.Entry{Reported: checks.UNKNOWN, Since: at(7, 45), NoValue: true}, false, "checking", sRowDim,
+			"checking since 07:45, no verdict yet: the first values are still being collected, or could not be read."},
+		{"first try failed", state.Entry{Reported: checks.UNKNOWN, Since: at(7, 45), DownSince: at(7, 45), Fails: 1}, false, "checking", sWarn,
+			"checking since 07:45, the last try failed (1 of 3). FAIL is shown after 3 failed tries in a row."},
+		{"OK", state.Entry{Reported: checks.OK, Since: at(6, 0)}, false, "OK", sOK, "OK since 06:00"},
+		{"OK, answers differently", state.Entry{Reported: checks.OK, Since: at(6, 0), Odd: true}, false, "OK", sWarn, "OK since 06:00"},
+		{"OK, last try failed", state.Entry{Reported: checks.OK, Since: at(6, 0), DownSince: at(8, 30), Fails: 2}, false, "checking", sWarn,
+			"checking since 08:30, the last try failed (2 of 3). FAIL is shown after 3 failed tries in a row."},
+		{"FAIL", state.Entry{Reported: checks.FAIL, Since: at(8, 0), DownSince: at(7, 58), Fails: 3}, false, "FAIL", sFail,
+			"FAIL since 07:58, after 3 tries failed in a row."},
+		{"FAIL, answers again", state.Entry{Reported: checks.FAIL, Since: at(8, 0), DownSince: at(7, 58), Fails: 3, OKs: 1}, false, "FAIL", sFail,
+			"FAIL since 07:58. It answers again: 1 of 2 good tries in a row, FAIL clears after 2."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := &model{snap: snapshot{cfg: cfg, stale: c.stale}}
+			word, st := m.listMark(c.e)
+			if word != c.word || st != c.st {
+				t.Errorf("list: %q style %v, want %q style %v", word, st, c.word, c.st)
+			}
+			if got := m.stateText(c.e, now); got != c.text {
+				t.Errorf("details: %q\nwant      %q", got, c.text)
+			}
+		})
+	}
 }

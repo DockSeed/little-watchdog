@@ -4,13 +4,9 @@
 package tui
 
 import (
-	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -29,70 +25,76 @@ func TestAddrOf(t *testing.T) {
 	}
 }
 
-func TestAddOnAGroupFillsInTheHost(t *testing.T) {
-	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") }))
-	defer web.Close()
-	port := web.URL[strings.LastIndex(web.URL, ":"):]
+// The kinds of the list in Add check, by row.
+const (
+	kHost = iota
+	kTCP
+	kHTTP
+	kPing
+)
+
+// openAdd goes from the list to the mask of kind k.
+func openAdd(r *rig, k int) {
+	r.send("a")
+	r.wait("What do you want to watch?")
+	r.send(strings.Repeat("j", k) + "\r")
+	r.wait([]string{"Alive  ", "Ports", "Page must contain", "Address"}[k])
+}
+
+// listener is a TCP port that accepts, as "host:port" and as the port alone.
+func listener(t *testing.T) (addr, port string) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	addr = ln.Addr().String()
+	return addr, addr[strings.LastIndex(addr, ":")+1:]
+}
+
+func TestAddOnAHostFillsInTheHostAndOpensTheTCPMask(t *testing.T) {
+	_, port := listener(t)
 	p := groupCfg(t)
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("\r")
 	r.wait("127.0.0.1")
 	rs := check80(t, r.frame())
-	has(t, rs[6], "[OK]", "dns") // alone on h: no host line
-	has(t, rs[7], "    127.0.0.1")
-	has(t, rs[8], "web", "http")
-	has(t, rs[9], "box", "ping")
-	r.send("jjj") // cpu, dns, web, box
+	has(t, rs[8], "127.0.0.1", "2 checks") // the host line
+	has(t, rs[9], "web")
+	has(t, rs[10], "box")
+	has(t, rs[12], "OK", "dns") // alone on h: no host line
+	r.send("jjjjjj")            // memory, disk, temperature, the host, web, box
 	r.wait("box: OK")
 	r.send("a")
-	r.wait("Save and check")
-	waitRaw(t, r, `127\.0\.0\.1`+caretSGR+` `) // caret right after the host
+	r.wait("One or more ports")
 	f := r.frame()
 	check80(t, f)
-	has(t, f, "Type a port, for example :22, several with commas (:22,80), or a web path.")
+	has(t, f, "TCP port", "127.0.0.1", "[ Check ]")
 	r.send(port + "\rWeb two\r")
-	r.wait("Saved as Web two.")
-	if got := read(t, p); !strings.HasSuffix(got, "\nTCP_WEB_TWO=127.0.0.1"+port+` name="Web two"`+"\n") {
+	r.wait("The check works. Save adds it.")
+	has(t, r.frame(), "✓ Web two: port open")
+	before := read(t, p)
+	r.send("\r") // Save
+	r.wait("Added Web two.")
+	if got := read(t, p); got != before+"TCP_WEB_TWO=127.0.0.1:"+port+` name="Web two"`+"\n" {
 		t.Fatalf("%q", got)
 	}
-	waitRaw(t, r, `127\.0\.0\.1`+caretSGR+` `) // ready for the next port on the same host
-	r.send("\x1b")                             // Esc leads back to Status, not to the menu
+	r.send("x") // any key: back to the list
 	r.wait("Enter details")
-	has(t, r.frame(), "A add", "127.0.0.1")
 	r.send("\x03")
 	r.finish()
 }
 
-func TestAddWithoutAHostStartsEmpty(t *testing.T) {
+func TestAddWithoutAHostOpensTheList(t *testing.T) {
 	p := groupCfg(t)
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("\r")
 	r.wait("cpu: OK")
 	r.send("a") // cpu has no address
-	r.wait("Save and check")
-	if !regexp.MustCompile(`Address\s+` + caretSGR + ` `).MatchString(sgrKeep(r.raw())) {
-		t.Fatalf("address not empty:\n%s", r.frame())
-	}
-	has(t, r.frame(), "An IP or name is pinged")
-	r.send("\t\t\t\r") // Cancel leads back to Status too
-	r.wait("Enter details")
-	r.send("j") // dns: alone on h, its host is filled in all the same
-	r.wait("dns: OK")
-	r.send("A")
-	r.wait("Save and check")
-	waitRaw(t, r, `h`+caretSGR+` `)
-	r.send("\x1b")
+	r.wait("What do you want to watch?")
+	has(t, r.frame(), "Host", "TCP port", "HTTP(S)", "Ping", "one address: Ping or an alive port, and TCP ports")
+	r.send("\x1b") // Esc leads back to the list
 	r.wait("Enter details")
 	r.send("\x03")
 	r.finish()
-}
-
-// sgrKeep keeps the caret's SGR and drops every other one.
-func sgrKeep(raw string) string {
-	re := regexp.MustCompile(caretSGR)
-	raw = re.ReplaceAllString(raw, "\x00")
-	raw = sgrRe.ReplaceAllString(raw, "")
-	return strings.ReplaceAll(raw, "\x00", "\x1b[0;1;38;5;234;48;5;231m")
 }
 
 func TestAddFromStatusIsLockedReadOnly(t *testing.T) {
@@ -102,11 +104,10 @@ func TestAddFromStatusIsLockedReadOnly(t *testing.T) {
 	os.Chmod(dir, 0o500)
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("\r")
 	r.wait("cpu: OK")
 	r.send("jja")
 	r.wait(wantGroup)
-	lacks(t, r.frame(), "Save and check")
+	lacks(t, r.frame(), "What do you want", "[ Check ]")
 	r.send("\x03")
 	r.finish()
 }
@@ -115,21 +116,21 @@ func TestAddFromStatusIsLockedReadOnly(t *testing.T) {
 func TestAddSeveralPorts(t *testing.T) {
 	var ps []string
 	for range 2 {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer ln.Close()
-		ps = append(ps, ln.Addr().String()[strings.LastIndex(ln.Addr().String(), ":")+1:])
+		_, p := listener(t)
+		ps = append(ps, p)
 	}
 	p := aliveCfg(t, "")
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("j\r")
-	r.wait("Save and check")
-	r.send("127.0.0.1:" + ps[0] + ", " + ps[1] + "," + ps[0] + "\rNAS\r")
-	r.wait("Saved 2 checks.")
+	openAdd(r, kTCP)
+	r.send("127.0.0.1:" + ps[0] + ", " + ps[1] + "," + ps[0] + "\r\rNAS\r")
+	r.wait("All 2 checks work.")
 	f := r.frame()
 	has(t, f, "✓ NAS "+ps[0]+": port open", "✓ NAS "+ps[1]+": port open")
+	if read(t, p) != "STATE_FILE="+cfgValue(t, p, "STATE_FILE")+"\n" {
+		t.Fatalf("written before Save:\n%s", read(t, p))
+	}
+	r.send("\r") // Save
+	r.wait("Saved.")
 	got := read(t, p)
 	for _, want := range []string{
 		"\nTCP_NAS_" + ps[0] + "=127.0.0.1:" + ps[0] + ` name="NAS ` + ps[0] + `"` + "\n",

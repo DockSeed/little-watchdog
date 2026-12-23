@@ -30,6 +30,10 @@ const (
 	EnvPath     = "LITTLE_WATCHDOG_CONFIG"
 )
 
+// DefaultStateFile is the state file of a config that names none. A var so that tests can point
+// it at a temp directory: no test may read the state of the machine it runs on.
+var DefaultStateFile = "/var/lib/little-watchdog/state.json"
+
 // CheckSpec is one HTTP_/TCP_/HOST_/PING_ entry.
 type CheckSpec struct {
 	Name     string // lower-case check name from the key; with Type the identity of the check
@@ -119,7 +123,7 @@ func Defaults() *Config {
 		FailAfter:    3,
 		RecoverAfter: 2,
 		Timeout:      10 * time.Second,
-		StateFile:    "/var/lib/little-watchdog/state.json",
+		StateFile:    DefaultStateFile,
 		DiskPaths:    []string{"/"},
 		DiskMinFree:  10,
 		MemMinAvail:  5,

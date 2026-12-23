@@ -85,6 +85,9 @@ func start(t *testing.T, a *App) *rig {
 
 // startAs is start with a fake group set before the first frame (see setGroup).
 func startAs(t *testing.T, a *App, members, user string, groups []int) *rig {
+	if sf := config.LenientStateFile(a.Path, config.DefaultStateFile); strings.HasPrefix(sf, "/var/lib/little-watchdog") {
+		t.Fatalf("this test would read the host's state file %s: give the config a STATE_FILE", sf)
+	}
 	setGroup(t, members, user, groups)
 	if a.Getenv == nil {
 		a.Getenv = env("TERM", "xterm-256color", "LANG", "C.UTF-8")
@@ -115,13 +118,15 @@ func (r *rig) frame() string { return sgrRe.ReplaceAllString(r.raw(), "") }
 
 func (r *rig) send(s string) { r.t.Helper(); r.in.Write([]byte(s)) }
 
-// welcomeToTelegram leaves the first-start greeting by Esc and opens Telegram from the menu.
+// welcomeToTelegram leaves the first-start greeting by Esc and opens Telegram from the menu (m).
 func (r *rig) welcomeToTelegram() {
 	r.t.Helper()
 	r.wait("Welcome to")
 	r.send("\x1b")
+	r.wait("Last result")
+	r.send("m")
 	r.wait("Dead-man's switch")
-	r.send("jjjj\r") // from Add check down to Telegram
+	r.send("\r") // Telegram is the first item
 }
 
 func (r *rig) wait(sub string) {
@@ -289,217 +294,114 @@ func fixture(t *testing.T) (cfg string) {
 		"\nHTTP_NEXTCLOUD=http://192.0.2.12:80/\nHTTP_PHOTOS=http://192.0.2.12:2283/\nTCP_DNS=h:53\nHOST_ROUTER=198.51.100.20:443\n")
 }
 
-func TestMenu80(t *testing.T) { // main menu
+func TestStart80(t *testing.T) { // the start screen is the list, one column at 80x24
 	r := start(t, &App{Path: fixture(t), Size: sized})
-	r.wait("Dead-man's switch")
-	rs := check80(t, r.frame())
-	has(t, rs[0], "little-wd", "1 FAIL")
-	lacks(t, rs[0], "›")
-	has(t, rs[1], "╭", "Menu", "╮")
-	has(t, rs[2], "Status", "1 FAIL: photos")
-	has(t, rs[3], "Add check", "Watch an address")
-	has(t, rs[4], "Remove check", "8 checks")
-	has(t, rs[5], "System checks", "4 on")
-	has(t, rs[7], "Telegram", "linked, nothing sent yet")
-	has(t, rs[8], "Dead-man's switch", "every 2m")
-	has(t, rs[19], "╰", "╯")
-	has(t, rs[20], "Latest result of every check. Checks run every 1m.")
-	has(t, rs[22], "↑↓ move", "Enter open", "Q quit", "? help")
-	raw := r.raw()
-	has(t, raw, "\x1b[0;38;5;234;48;5;80m", "48;5;236") // header bar, hint bar
-	r.send("Q")                                         // the footer says Q, so Q quits too
-	r.finish()
-}
-
-func TestStatus80(t *testing.T) { // status
-	r := start(t, &App{Path: fixture(t), Size: sized})
-	r.send("\r")
-	r.wait("Services")
+	r.wait("Last result")
 	f := r.frame()
 	rs := check80(t, f)
-	has(t, rs[0], "little-wd  › Status")
-	has(t, rs[1], "Status")
-	has(t, rs[2], "State", "Check", "Type", "Last result", "Checked", "Since")
-	has(t, rs[3], "This machine")
-	has(t, rs[4], "[OK]", "cpu", "5% (20s avg)")
-	has(t, rs[7], "Services")
-	// alone on their host: in the usual order; two on 192.0.2.12: under the host
-	has(t, rs[8], "[OK]    dns           tcp    port open, 0 ms")
-	has(t, rs[9], "[OK]    router        host   port open, 2 ms")
-	if got := rs[10]; got != "│    192.0.2.12"+strings.Repeat(" ", 64)+"│" {
-		t.Fatalf("host line: %q", got)
+	has(t, rs[0], "little-wd  › Status", "1 FAIL")
+	has(t, rs[1], "State", "Check", "Last result", "Since")
+	has(t, rs[2], "This machine")
+	has(t, rs[3], "OK", "cpu", "5% (20s avg)")
+	has(t, rs[4], "checking", "memory", "no result yet") // configured, the daemon has no result yet
+	has(t, rs[7], "Hosts")
+	has(t, rs[8], "FAIL", "192.0.2.12", "2 checks, 1 FAIL")
+	has(t, rs[9], "OK", "nextcloud", "HTTP 200 in 2ms")
+	hasAt(t, rs[9], -29*time.Second)
+	has(t, rs[10], "FAIL", "photos")
+	hasAt(t, rs[10], -10*time.Minute) // FAIL: since the first failed check
+	has(t, rs[11], "Services")
+	has(t, rs[12], "OK", "dns", "port open, 0 ms")
+	has(t, rs[13], "OK", "router", "port open, 2 ms")
+	if strings.Contains(f, "│") || strings.Contains(f, "╭") {
+		t.Fatalf("no frame, no second column below 100:\n%s", f)
 	}
-	has(t, rs[11], "[OK]    nextcloud     http   HTTP 200 in 2ms")
-	hasAt(t, rs[11], -3*time.Minute)
-	hasAt(t, rs[11], -29*time.Second)
-	has(t, rs[12], "[FAIL]  photos")
-	has(t, f, "disk /", "temperature")
-	hasAt(t, rs[12], -10*time.Minute) // FAIL: since the first failed check
-	if i := strings.Index(f, "Services"); i < strings.Index(f, "temperature") || i > strings.Index(f, "router") {
-		t.Fatal("sections out of order")
-	}
-	has(t, rs[20], "cpu: OK since")
-	has(t, rs[22], "Enter details", "A add", "Esc menu")
+	lacks(t, f, "Type  ")
+	has(t, rs[21], "cpu: OK since")
+	has(t, rs[23], "↑↓ move", "Enter details", "a add", "e edit", "d remove", "m menu", "? help", "q quit")
 	r.send("jjjjjj")
-	r.wait("photos: failing since")
-	f = r.frame()
-	has(t, f, "3 of 3 tries", "Telegram sent at")
+	r.wait("photos: FAIL since")
+	has(t, r.frame(), "after 3 tries failed in a row")
 	// cursor on photos: the FAIL row is the bar; move away and the mark turns red
 	r.send("k")
 	r.wait("nextcloud: OK")
-	has(t, r.raw(), "1;38;5;203;48;5;234m[FAIL]")
-	r.send("\x1b")
-	r.wait("Menu")
-	r.send("q")
-	r.finish()
-}
-
-func TestDetails80(t *testing.T) { // details dialog
-	r := start(t, &App{Path: fixture(t), Size: sized})
-	r.send("\rjjjjjj\r")
-	r.wait("[ Close ]")
-	f := r.frame()
-	rs := check80(t, f)
-	has(t, f, "photos", "Type", "Address", "http://192.0.2.12:2283/", "FAIL since", "(3 of 3 tries)", "connection refused", "Telegram", "sent at")
-	has(t, rs[4], "╭") // optical centre: 3 free rows above, 5 below
-	has(t, rs[13], "╰")
-	has(t, r.raw(), "1;38;5;203;48;5;236m")
-	r.send("\r")
-	r.wait("↑↓ move  Enter details")
+	has(t, r.raw(), "1;38;5;203;48;5;234mFAIL")
 	r.send("\x03")
 	r.finish()
 }
 
-func TestAdd80(t *testing.T) { // add check dialog: one form, address first
+func TestDetails80(t *testing.T) { // narrow: Enter shows the check in full, Esc comes back
 	r := start(t, &App{Path: fixture(t), Size: sized})
-	r.send("j\r")
-	r.wait("Save and check")
+	r.send("jjjjjj\r")
+	r.wait("Address")
 	f := r.frame()
 	rs := check80(t, f)
-	has(t, rs[0], "little-wd  › Add check")
-	has(t, f, "Address", "Name", "Saved at once, then checked once.", "[ Save and check ]   [ Cancel ]")
-	lacks(t, f, "Kind", "Website", "( ) Port", "URL", "Text")
+	has(t, rs[0], "little-wd  › Status › Details")
+	has(t, f, "photos", "Type", "http://192.0.2.12:2283/", "FAIL since", "after 3 tries failed in a row", "connection refused", "Telegram", "last message")
+	lacks(t, f, "Last result", "Hosts") // the list is not behind it
+	has(t, rs[23], "Esc back")
+	has(t, r.raw(), "1;38;5;203;48;5;234m")
+	r.send("\x1b")
+	r.wait("Last result")
+	r.send("\x03")
+	r.finish()
+}
+
+func TestAdd80(t *testing.T) { // add check: the list, then the short mask of one kind
+	r := start(t, &App{Path: fixture(t), Size: sized})
+	r.send("a")
+	r.wait("What do you want to watch?")
+	f := r.frame()
+	rs := check80(t, f)
+	has(t, rs[0], "little-wd  › Status › Add check")
+	has(t, f, "(•) Host", "( ) TCP port", "( ) HTTP(S)", "( ) Ping", "a web address", "is the address reachable",
+		"one address: Ping or an alive port, and TCP ports")
+	lacks(t, f, "tick")
+	r.send("\r") // Host
+	r.wait("Alive  ")
+	f = r.frame()
+	check80(t, f)
+	has(t, f, "Address", "Name", "(•) Ping", "( ) alive via TCP port", "( ) no alive check", "TCP ports", "[ Check ]  [ Cancel ]",
+		"One IP address or host name")
+	lacks(t, f, "Kind", "URL", "Saved at once", "Alive port", "nothing ")
 	if strings.Index(f, "Address") > strings.Index(f, "Name ") {
 		t.Fatal("Name above Address")
 	}
-	has(t, f, "An IP or name is pinged") // focus starts on Address
-	r.send("\t")
-	r.wait("Optional, any text")
-	r.send("\x1b")
-	r.wait("Menu")
-	r.send("q")
-	r.finish()
-}
-
-func TestRemoveList80(t *testing.T) { // remove list, both sections
-	r := start(t, &App{Path: fixture(t), Size: sized})
-	r.send("jj\r")
-	r.wait("Services")
-	f := r.frame()
-	rs := check80(t, f)
-	has(t, rs[2], "State", "Check", "Type", "Watches")
-	has(t, rs[3], "This machine")
-	has(t, f, "[OK]", "nextcloud", "http://192.0.2.12:80/", "router", "198.51.100.20:443",
-		"cpu", "alarm above 90% (15m average)", "memory", "alarm below 5% available", "disk /", "alarm below 10% free", "temperature", "alarm above 85 C")
-	if strings.Index(f, "Services") < strings.Index(f, "temperature") || strings.Index(f, "Services") > strings.Index(f, "router") {
-		t.Fatal("sections out of order")
-	}
+	r.send("\t\t") // Name, Alive: Space chooses
+	r.wait("Left/Right or Space chooses")
+	r.send(" ")
+	r.wait("(•) alive via TCP port")
+	has(t, r.frame(), "Alive port") // the port field shows only for this choice
+	r.send("\x1b")                  // Esc leaves the mask
+	r.wait("Last result")
 	r.send("\x03")
 	r.finish()
 }
 
-func TestRemoveConfirm80(t *testing.T) { // remove confirmation
+func TestRemoveConfirm80(t *testing.T) { // d asks first, in the view, not over it
 	p := fixture(t)
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("jj\r")
-	r.wait("Services")
-	r.send("jjjjj\r") // cpu, memory, disk, temperature, nextcloud, photos
+	r.send("jjjjjjd") // cpu, memory, disk, temperature, host, nextcloud, photos
 	r.wait("Remove photos?")
 	f := r.frame()
 	rs := check80(t, f)
-	has(t, f, "It is no longer checked or reported.", "[ Remove ]   [ Cancel ]")
-	lacks(t, f, "turn it on again")
-	has(t, rs[22], "Tab next button", "Enter choose", "Esc cancel")
+	has(t, rs[0], "Status › Remove check")
+	has(t, f, "It is no longer checked or reported.", "[ Remove ]  [ Cancel ]")
+	has(t, rs[23], "Tab next button", "Enter choose", "Esc cancel")
 	r.send("\t\r") // Cancel
 	r.waitNot("Remove photos?")
-	r.send("\r")
+	if !strings.Contains(read(t, p), "HTTP_PHOTOS") {
+		t.Fatal("removed without asking")
+	}
+	r.send("d\x1b") // Esc answers no, too
+	r.waitNot("Remove photos?")
+	r.send("d")
 	r.wait("Remove photos?")
 	r.send("\r")
 	r.wait("Removed photos.")
 	if strings.Contains(read(t, p), "HTTP_PHOTOS") {
 		t.Fatal(read(t, p))
 	}
-	r.send("\x03")
-	r.finish()
-}
-
-// removeHost opens Remove check, moves down n rows (section headers are skipped) and confirms.
-// The machine's own checks come first: cpu 0, memory 1, disk 2, temperature 3.
-func removeHost(t *testing.T, cfg string, n int, want string) (string, *rig) {
-	t.Helper()
-	p := newCfg(t, cfg)
-	r := start(t, &App{Path: p, Size: sized})
-	r.send("jj\r")
-	r.wait("This machine")
-	r.send(strings.Repeat("j", n) + "\r")
-	r.wait("Remove " + want + "?")
-	return p, r
-}
-
-func TestRemoveHostChecks(t *testing.T) {
-	base := "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\nTCP_B=h:1\n"
-	for _, c := range []struct {
-		n                int
-		name, back, line string
-	}{
-		{0, "cpu", "CPU_MAX_PCT=90", "CPU_MAX_PCT=0\n"},
-		{1, "memory", "MEM_MIN_AVAIL_PCT=5", "MEM_MIN_AVAIL_PCT=0\n"},
-		{2, "disk /", "DISK_PATHS=/", "DISK_PATHS=\n"},
-		{3, "temperature", "TEMP_MAX_C=85", "TEMP_MAX_C=0\n"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			p, r := removeHost(t, base, c.n, c.name)
-			has(t, r.frame(), "To turn it on again", c.back)
-			r.send("\r")
-			r.wait("Saved")
-			if got := read(t, p); got != base+c.line {
-				t.Fatalf("%q", got)
-			}
-			r.send("\x03")
-			r.finish()
-		})
-	}
-}
-
-func TestRemoveDiskPathFromList(t *testing.T) {
-	base := "TCP_B=h:1\nDISK_PATHS=/,/data,/home\n"
-	p, r := removeHost(t, base, 3, "disk /data") // cpu, memory, disk /, disk /data
-	has(t, r.frame(), "DISK_PATHS=/,/data,/home")
-	r.send("\r")
-	r.wait("Saved")
-	if got := read(t, p); got != "TCP_B=h:1\nDISK_PATHS=/,/home\n" {
-		t.Fatalf("%q", got)
-	}
-	r.send("x")
-	r.wait("Menu")
-	r.send("\r") // the menu cursor is still on Remove check
-	r.wait("disk /home")
-	r.send("jjj\r")
-	r.wait("Remove disk /home?")
-	r.send("\r")
-	r.wait("Saved")
-	r.send("x")
-	r.wait("Menu")
-	r.send("\r")
-	r.wait("This machine")
-	r.send("jj\r")
-	r.wait("Remove disk /?")
-	r.send("\r")
-	r.wait("Saved")
-	if got := read(t, p); got != "TCP_B=h:1\nDISK_PATHS=\n" {
-		t.Fatalf("%q", got)
-	}
-	r.send("x")
 	r.send("\x03")
 	r.finish()
 }
@@ -517,16 +419,16 @@ func TestTelegram80(t *testing.T) { // Telegram setup
 	r.wait("/start ")
 	fr := r.frame()
 	rs := check80(t, fr)
-	has(t, rs[0], "little-wd  › Telegram setup")
+	has(t, rs[0], "little-wd  › Status › Telegram setup")
 	has(t, fr, "[✓] 1  Bot token", "accepted, bot @", "[✓] 2  Webhook", "none set", "[ ] 3  Link your chat", "[ ] 4  Test message", "waiting until ", "[ Cancel ]")
-	has(t, rs[22], "Esc cancel")
+	has(t, rs[23], "Esc cancel")
 	lacks(t, r.out.String(), tok)
 	_, rest, _ := strings.Cut(fr, "/start ")
 	f.AddMessage(777, "/start "+rest[:6])
 	r.wait("Saved")
 	r.send("x")
-	r.wait("Menu")
-	r.send("q")
+	r.wait("Last result")
+	r.send("\x03")
 	r.finish()
 }
 
@@ -546,26 +448,25 @@ func TestTelegramWebhookDialog(t *testing.T) {
 	r.finish()
 }
 
-func TestExplore80(t *testing.T) { // explore mode
+func TestExplore80(t *testing.T) { // explore mode: the list is there, every change says what is missing
 	skipRoot(t)
 	p := fixture(t)
 	os.Chmod(p, 0)
 	t.Cleanup(func() { os.Chmod(p, 0o600) })
 	r := start(t, &App{Path: p, Size: sized})
-	r.wait("Dead-man's switch")
+	r.wait("Last result")
 	rs := check80(t, r.frame())
 	has(t, rs[0], "explore mode, no changes")
-	has(t, rs[3], "Add check", "locked, see the hint below")
-	has(t, rs[6], "Settings", "locked, see the hint below")
-	// the way out shows at once, with the cursor still on Status
-	r.wait("Needs group little-wd: sudo usermod -aG little-wd alice,")
-	r.send("j")
-	r.wait("Needs group little-wd: sudo usermod -aG little-wd alice,")
-	// locked items are grey, Status is not
-	for i := 0; i < 200 && !strings.Contains(r.raw(), "48;5;240"); i++ { // the redraw after j
-		time.Sleep(10 * time.Millisecond)
+	for _, k := range []string{"a", "e", "d"} {
+		r.send(k)
+		r.wait(wantGroup)
+		r.send("x")
+		r.wait("Last result")
 	}
-	has(t, r.raw(), "48;5;240", "1;38;5;231;48;5;234m")
+	r.send("m") // the menu: locked items are grey, the way out shows at once
+	r.wait("locked, see the hint below")
+	r.wait("Needs group little-wd: sudo usermod -aG little-wd alice,")
+	has(t, r.raw(), "38;5;245") // greyed
 	r.send("\x03")
 	r.finish()
 }
@@ -585,14 +486,17 @@ func TestReadOnlyHeader(t *testing.T) {
 func TestHelp80(t *testing.T) {
 	r := start(t, &App{Path: fixture(t), Size: sized})
 	r.send("?")
-	r.wait("[ Close ]")
+	r.wait("never quits")
 	f := r.frame()
-	check80(t, f)
-	has(t, f, "Keys", "move", "Esc", "Status: add a check on this host", "Since: when that state", "at most since the service start")
+	rs := check80(t, f)
+	has(t, rs[0], "Status › Help")
+	has(t, f, "move in the list", "Enter", "add a check", "edit a check", "remove a check", "menu:", "quit (asks first)", "Esc", "Since: when that state", "checking (no result yet")
+	lacks(t, f, "Last result", "From 100 columns")
+	has(t, rs[23], "Esc close")
 	r.send("\x1b")
-	r.wait("↑↓ move  Enter open")
-	lacks(t, r.frame(), "[ Close ]")
-	r.send("q")
+	r.wait("Last result")
+	lacks(t, r.frame(), "never quits")
+	r.send("\x03")
 	r.finish()
 }
 
@@ -604,22 +508,17 @@ func TestASCIIFallback(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := start(t, &App{Path: fixture(t), Size: sized, Getenv: e})
-			r.wait("Dead-man's switch")
+			r.wait("Last result")
 			f := r.frame()
-			rs := check80(t, f)
-			has(t, f, "+-", "^v move", "|")
+			check80(t, f)
+			has(t, f, "^v move", "little-wd  > Status", "OK")
 			lacks(t, f, "╭", "│", "↑", "›", "─")
-			if !strings.HasPrefix(rs[1], "+") || !strings.HasSuffix(rs[1], "+") || !strings.HasPrefix(rs[2], "|") {
-				t.Fatal(f)
-			}
+			r.send("m")
+			r.wait("Notifications")
 			r.send("\r")
-			r.wait("Services")
-			has(t, r.frame(), "little-wd  > Status", "[OK]")
-			r.send("\x1b")
-			r.send("jjjjj\r")
 			r.wait("Bot token")
 			r.send("\x1b")
-			r.send("q")
+			r.send("\x03")
 			r.finish()
 		})
 	}
@@ -645,74 +544,62 @@ func TestASCIIMarks(t *testing.T) {
 
 func TestNoColor80(t *testing.T) {
 	r := start(t, &App{Path: fixture(t), Size: sized, Getenv: env("NO_COLOR", "1", "TERM", "xterm-256color", "LANG", "C.UTF-8")})
-	r.wait("Dead-man's switch")
+	r.wait("Last result")
 	check80(t, r.frame())
 	raw := r.raw()
-	lacks(t, raw, "38;5;", "48;5;", ";40m", ";46m")
+	lacks(t, raw, "38;5;", "48;5;", ";40m", ";46m", "203")
 	has(t, raw, "\x1b[0;1;7m") // header: bold + reverse
-	r.send("\r")
-	r.wait("Services")
-	lacks(t, r.raw(), "38;5;", "203")
-	has(t, r.raw(), "\x1b[0;7m") // cursor bar is reverse video
+	has(t, raw, "\x1b[0;7m")   // cursor bar is reverse video
 	r.send("\x03")
 	r.finish()
 }
 
 func TestSixteenColours(t *testing.T) {
 	r := start(t, &App{Path: fixture(t), Size: sized, Getenv: env("TERM", "linux", "LANG", "C.UTF-8")})
-	r.wait("Dead-man's switch")
+	r.wait("Last result")
 	lacks(t, r.raw(), "38;5;")
 	has(t, r.raw(), "30;46")
 	r.send("\x03")
 	r.finish()
 }
 
-func TestLongInputField(t *testing.T) { // long URL typed into the dialog
+func TestLongInputField(t *testing.T) { // a long URL typed into the mask scrolls inside a field of fixed width
 	long := "https://example.org/" + strings.Repeat("abcdefghij/", 12) + "end"
 	if len(long) <= 100 {
 		t.Fatal("test URL too short")
 	}
-	r := start(t, &App{Path: newCfg(t, "TELEGRAM_TOKEN=1:a\n"), Size: sized})
-	r.send("j\r")
-	r.wait("Save and check")
-	r.send(long)
-	r.wait("end ")
-	f := r.frame()
-	rs := check80(t, f)
-	for _, row := range rs {
-		if strings.Contains(row, "end ") {
-			if !strings.Contains(row, "Address   <") {
-				t.Fatalf("no start marker: %q", row)
-			}
-			if !strings.HasSuffix(strings.TrimRight(row, " │"), "end") && !strings.HasSuffix(strings.TrimRight(row, " │"), "_") {
-				t.Fatalf("caret not at the end: %q", row)
+	for _, sz := range [][2]int{{80, 24}, {200, 50}} {
+		r := start(t, &App{Path: newCfg(t, "TELEGRAM_TOKEN=1:a\n"), Size: func() (int, int) { return sz[0], sz[1] }})
+		openAdd(r, kHTTP)
+		r.send(long)
+		r.wait("end ")
+		rs := rows(r.frame())
+		for _, row := range rs {
+			if strings.Contains(row, "end ") {
+				m := regexp.MustCompile(`URL\s+(<\S+\s)`).FindStringSubmatch(row)
+				if m == nil {
+					t.Fatalf("%v: no start marker: %q", sz, row)
+				}
+				if n := len([]rune(m[1])); n > maxField { // the field stops at maxField, whatever the width
+					t.Fatalf("%v: field of %d cells", sz, n)
+				}
 			}
 		}
+		r.send("\x1b[B") // Name field: the unfocused address shows its beginning with '>'
+		r.wait("Optional. Shown in the list")
+		has(t, r.frame(), "https://example.org/abcdefghij", ">")
+		r.send("\x03")
+		r.finish()
 	}
-	// all fields of a dialog are equally wide: the Name row's field fills the dialog too
-	var nameRow string
-	for _, row := range rs {
-		if strings.Contains(row, "Name") && strings.Contains(row, "│") && strings.Contains(row, "Name  ") {
-			nameRow = row
-		}
-	}
-	r.send("\x1b[B") // Name field: unfocused Address shows its beginning with '>'
-	r.wait("Optional, any text")
-	has(t, r.frame(), "https://example.org/abcdefghij", ">")
-	if nameRow == "" {
-		t.Fatal("no name row")
-	}
-	// the same in ASCII
-	r2 := start(t, &App{Path: newCfg(t, "TELEGRAM_TOKEN=1:a\n"), Size: sized, Getenv: env("TERM", "vt100")})
-	r2.send("j\r")
-	r2.wait("Save and check")
+	r2 := start(t, &App{Path: newCfg(t, "TELEGRAM_TOKEN=1:a\n"), Size: sized, Getenv: env("TERM", "vt100")}) // the same in ASCII
+	openAdd(r2, kHTTP)
 	r2.send(long)
 	r2.wait("end ")
-	has(t, r2.frame(), "Address   <")
+	if !regexp.MustCompile(`URL\s+<`).MatchString(r2.frame()) {
+		t.Fatal("no start marker in ASCII")
+	}
 	r2.send("\x03")
 	r2.finish()
-	r.send("\x03")
-	r.finish()
 }
 
 func TestLongValuesDisplay(t *testing.T) {
@@ -721,25 +608,15 @@ func TestLongValuesDisplay(t *testing.T) {
 	sf := writeState(t, ent{"http", "photos", "FAIL", val, 3, time.Now().Add(-time.Hour), time.Time{}})
 	p := newCfg(t, "STATE_FILE="+sf+"\nHTTP_PHOTOS="+url+"\n")
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("\r")
-	r.wait("[FAIL]  photos")
+	r.wait("FAIL     photos")
 	rs := check80(t, r.frame())
-	has(t, rs[4], "[FAIL]  photos", "~") // status row cut at the edge
-	r.send("\r")
-	r.wait("[ Close ]")
+	has(t, rs[8], "FAIL     photos", "~") // list row cut at the edge
+	r.send("jjjj\r")
+	r.wait("Address")
 	f := r.frame()
 	check80(t, f)
-	// the whole URL is on screen, wrapped over rows
-	var sb strings.Builder
-	for _, row := range rows(f) {
-		if i := strings.Index(row, "│"); i >= 0 {
-			if cells := []rune(row); len(cells) > 12 {
-				sb.WriteString(strings.TrimRight(string(cells[strings.Count(row[:i], "")-1:]), " "))
-			}
-		}
-	}
-	flat := strings.NewReplacer(" ", "", "│", "", "Address", "", "Last", "").Replace(f)
-	flat = strings.ReplaceAll(flat, "\r\n", "")
+	// the whole URL and value are on screen, wrapped over rows
+	flat := strings.ReplaceAll(strings.NewReplacer(" ", "", "Address", "", "Result", "").Replace(f), "\r\n", "")
 	if !strings.Contains(flat, url) || !strings.Contains(flat, "ENDVALUE") {
 		t.Fatalf("value cut instead of wrapped:\n%s", f)
 	}
@@ -753,15 +630,17 @@ func TestAddWebsiteAndQuit(t *testing.T) {
 	addr := strings.TrimPrefix(web.URL, "http://")
 	p := aliveCfg(t, "# my config\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n")
 	pre, _, _ := strings.Cut(read(t, p), "# my config")
-	r := start(t, &App{Path: p})
-	r.wait("Add check")
-	r.send("j\r")
-	r.wait("Save and check")
-	r.send(web.URL + "\rImmich Fotos ä\r")
-	r.wait("Saved as Immich Fotos ä.")
-	f := r.frame()
-	has(t, f, "✓ web 200, ", "Next address, or Enter on an empty one to leave.")
-	lacks(t, f, addr) // the form is empty for the next address
+	r := start(t, &App{Path: p, Size: sized})
+	r.wait("Last result")
+	openAdd(r, kHTTP)
+	r.send(web.URL + "\rImmich Fotos ä\r\r\r") // URL, name, status as it is, text empty
+	r.wait("The check works. Save adds it.")
+	has(t, r.frame(), "✓ Immich Fotos ä: web 200, ")
+	if got := read(t, p); strings.Contains(got, "HTTP_") {
+		t.Fatalf("saved before Save: %q", got)
+	}
+	r.send("\r")
+	r.wait("Added Immich Fotos ä.")
 	want := pre + "# my config\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\nHTTP_IMMICH_FOTOS_AE=" + web.URL + ` name="Immich Fotos ä" mode=lenient` + "\n"
 	if got := read(t, p); got != want {
 		t.Fatalf("%q", got)
@@ -769,59 +648,144 @@ func TestAddWebsiteAndQuit(t *testing.T) {
 	if got := read(t, p+".bak"); !strings.Contains(got, "# my config") || strings.Contains(got, "HTTP_") {
 		t.Fatalf("bak %q", got)
 	}
-	r.send(web.URL + "/x\r\r") // a path is strict; the name comes from the address
-	r.wait("Saved as " + addr + "/x.")
+	r.send("x") // any key: back to the list
+	r.wait("Last result")
+	r.send("a")
+	r.wait("What do you want to watch?")
+	r.send("jj\r")
+	r.wait("Page must contain")
+	r.send(web.URL + "/x\r\r\x1b[C\rhello\r") // 2xx only, the page must say hello
+	r.wait("The check works.")
+	r.send("\r")
+	r.wait("Added " + addr + "/x.")
 	key := "HTTP_" + strings.NewReplacer(".", "_", ":", "_").Replace(addr) + "_X="
-	if got := read(t, p); !strings.HasSuffix(got, key+web.URL+`/x name="`+addr+`/x" mode=strict`+"\n") {
+	if got := read(t, p); !strings.HasSuffix(got, key+web.URL+`/x name="`+addr+`/x" mode=strict contains="hello"`+"\n") {
 		t.Fatalf("%q", got)
 	}
-	r.send("\x1b") // Esc leaves
-	r.wait("Menu")
-	r.send("q")
+	r.send("x")
+	r.wait("Last result")
+	r.send("q") // q asks, Enter on Quit leaves
+	r.wait("Quit little-wd?")
+	r.send("\r")
 	r.finish()
 }
 
-// A failed check is saved at once; the form says why it fails and is cleared.
-func TestAddFailedIsSavedAtOnce(t *testing.T) {
+// A failed probe may be saved, but only by the button that says so; Back leaves the file alone.
+func TestAddFailedProbeCanBeSavedAnyway(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := ln.Addr().String()
 	ln.Close() // nothing listens there now
 	p := aliveCfg(t, "TCP_A=h:1\n")
-	r := start(t, &App{Path: p})
-	r.send("j\r")
-	r.wait("Save and check")
-	r.send(addr + "\r\r")
-	r.wait("it shows as failing until it answers.")
-	has(t, r.frame(), "✗ connection refused", "Saved as", "Next address")
-	if got := read(t, p); !strings.Contains(got, "TCP_127_0_0_1_") || strings.Contains(got, "HTTP_") {
+	orig := read(t, p)
+	r := start(t, &App{Path: p, Size: sized})
+	openAdd(r, kTCP)
+	r.send(addr + "\r\r\r")
+	r.wait("1 of 1 failed.")
+	has(t, r.frame(), "✗ "+addr+": connection refused", "[ Back ]  [ Save anyway ]  [ Discard ]", "Go Back to correct it")
+	r.send("\r") // the focus is on Back: nothing is saved
+	r.wait("Ports")
+	if read(t, p) != orig {
+		t.Fatalf("config changed:\n%s", read(t, p))
+	}
+	r.send("\r\r\r") // Check again (focus on the address after Back: three Enters reach Check)
+	r.wait("1 of 1 failed.")
+	r.send("\t\r")
+	r.wait("Added " + addr + ".")
+	if got := read(t, p); !strings.Contains(got, "\nTCP_127_0_0_1_") || !strings.Contains(got, "name=\""+addr+"\"") {
 		t.Fatalf("%q", got)
 	}
 	r.send("\x03")
 	r.finish()
 }
 
-// Invalid addresses never reach the config; a name in use gets _2.
-func TestAddInvalidStaysInForm(t *testing.T) {
+// Discard writes nothing, neither after a good nor after a failed probe.
+func TestAddDiscardWritesNothing(t *testing.T) {
+	addr, _ := listener(t)
+	p := aliveCfg(t, "TCP_A=h:1\n")
+	orig := read(t, p)
+	r := start(t, &App{Path: p, Size: sized})
+	openAdd(r, kTCP)
+	r.send(addr + "\r\r\r")
+	r.wait("The check works.")
+	r.send("\x1b[D\r") // Discard (Left from Save wraps to the last button)
+	r.wait("Last result")
+	if read(t, p) != orig {
+		t.Fatalf("config changed:\n%s", read(t, p))
+	}
+	if _, err := os.Stat(p + ".bak"); err == nil {
+		t.Fatal("a backup means a write")
+	}
+	r.send("\x03")
+	r.finish()
+}
+
+// One check of each kind through the mask gives the line the config documents.
+func TestAddEachKind(t *testing.T) {
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "hello") }))
+	defer web.Close()
+	addr, port := listener(t)
+	_, p2 := listener(t)
+	for _, c := range []struct {
+		name string
+		kind int
+		keys string // typed in the mask, then Enter on the last field runs the probe
+		want []string
+	}{
+		{"host with ping and ports", kHost, "127.0.0.1\rNAS\r\r" + port + ", " + p2 + "\r",
+			[]string{"PING_NAS=127.0.0.1 name=\"NAS\"", "TCP_NAS_" + port + "=127.0.0.1:" + port + ` name="NAS ` + port + `"`, "TCP_NAS_" + p2 + "="}},
+		{"host alive via port", kHost, "127.0.0.1\r\r \r" + port + "\r\r",
+			[]string{"HOST_127_0_0_1=127.0.0.1:" + port + ` name="127.0.0.1"`}},
+		{"tcp shorthand", kTCP, addr + "\r\r\r", []string{"TCP_127_0_0_1_" + port + "=" + addr + " name=\"" + addr + "\""}},
+		{"http contains", kHTTP, web.URL + "\rShop\r\x1b[C\rhello\r", []string{"HTTP_SHOP=" + web.URL + ` name="Shop" mode=strict contains="hello"`}},
+	} {
+		p := aliveCfg(t, "")
+		r := start(t, &App{Path: p, Size: sized})
+		openAdd(r, c.kind)
+		r.send(c.keys)
+		r.wait("Save ")
+		r.send("\r")
+		r.wait("Saved.")
+		got := read(t, p)
+		for _, w := range c.want {
+			if !strings.Contains(got, "\n"+w) {
+				t.Errorf("%s: missing %q in\n%s", c.name, w, got)
+			}
+		}
+		r.send("x")
+		r.send("\x03")
+		r.finish()
+	}
+}
+
+// A mistake puts the cursor in the field that is wrong; an empty address is a mistake too.
+func TestAddErrorFocus(t *testing.T) {
 	web := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer web.Close()
 	p := newCfg(t, "TCP_A=h:1\n")
-	r := start(t, &App{Path: p})
-	r.send("j\r")
-	r.wait("Save and check")
-	r.send("host:99999\r\r")
-	r.wait("Error: Address: port")
-	r.send("\x1b[A" + strings.Repeat("\x7f", 10) + "ftp://x\r\r")
-	r.wait("Error: Address: a web address starts with http://")
+	r := start(t, &App{Path: p, Size: sized})
+	openAdd(r, kHost)
+	r.send("127.0.0.1\r\r\rabc\r") // TCP ports: abc
+	r.wait("Error: TCP ports: port \"abc\"")
+	r.send("d") // typed where the mistake is
+	r.wait("abcd")
+	r.send("\x1b[A\x1b[A\x1b[A" + strings.Repeat("\x7f", 12)) // up to Address (the hidden Alive port is skipped), empty it
+	r.send("\r\r\r\r")
+	r.wait("Error: Address: type an IP address")
+	r.send("host:22\r\r\r\r") // a port in the Host mask belongs in TCP ports
+	r.wait("no port here, use TCP ports")
+	r.send("\x1b")
+	r.wait("Last result")
+	r.send("a")
+	r.wait("What do you want to watch?")
+	r.send("jj\r")
+	r.wait("Page must contain")
+	r.send("ftp://x\r\r\r\r")
+	r.wait("Error: URL: a web address starts with http://")
+	r.send("\x1b[A\x1b[A\x1b[A\x1b[A" + strings.Repeat("\x7f", 7) + web.URL + "\r\r\r\r")
+	r.wait("The check works.")
 	if read(t, p) != "TCP_A=h:1\n" {
 		t.Fatal("config changed")
 	}
-	r.send("\x1b[A" + strings.Repeat("\x7f", 7) + web.URL + "\ra\r") // name a is taken by TCP_A
-	r.wait("Saved as a.")
-	if got := read(t, p); got != "TCP_A=h:1\nHTTP_A_2="+web.URL+` name="a" mode=lenient`+"\n" {
-		t.Fatalf("%q", got)
-	}
-	r.send("\t\t\t\r") // Address, Name, buttons: Tab to [ Cancel ]
-	r.wait("Menu")
 	r.send("\x03")
 	r.finish()
 }
@@ -830,20 +794,61 @@ func TestRemoveCheck(t *testing.T) {
 	p := aliveCfg(t, "# keep\nHTTP_A=http://a.example/\nTCP_B=h:1\n")
 	pre, _, _ := strings.Cut(read(t, p), "# keep")
 	r := start(t, &App{Path: p})
-	r.send("jj\r") // Remove check
-	r.wait("http://a.example/")
-	r.send("jjjjj\r") // cpu, memory, disk, temperature, a, b
+	r.wait("Services")
+	r.send("jjjjjd") // cpu, memory, disk, temperature, a, b
 	r.wait("Remove b?")
 	r.send("n")
-	r.send("\r")
+	r.waitNot("Remove b?")
+	r.send("d")
 	r.wait("Remove b?")
 	r.send("y")
-	r.wait("applies it within one round")
+	r.wait("applies it within 1m")
 	if got := read(t, p); got != pre+"# keep\nHTTP_A=http://a.example/\n" {
 		t.Fatalf("%q", got)
 	}
 	r.send("x")
-	r.send("q")
+	r.send("\x03")
+	r.finish()
+}
+
+// A check the config no longer names leaves the list, the header and the pane at once, although
+// the state file still holds it until the daemon's next round; the state file is not touched.
+// On a host line d removes all of its checks, after listing them.
+func TestRemovedCheckLeavesAtOnce(t *testing.T) {
+	sf := writeState(t,
+		ent{"http", "photos", "FAIL", "HTTP 502", 3, time.Now().Add(-time.Hour), time.Time{}},
+		ent{"tcp", "dns", "OK", "open", 0, time.Time{}, time.Time{}},
+		ent{"tcp", "ssh", "OK", "open", 0, time.Time{}, time.Time{}},
+		ent{"tcp", "web", "OK", "open", 0, time.Time{}, time.Time{}})
+	state.Beat(sf, time.Now())
+	before := read(t, sf)
+	p := newCfg(t, "STATE_FILE="+sf+"\nHTTP_PHOTOS=http://p.example/\nTCP_DNS=nas:53\nTCP_SSH=nas:22\nTCP_WEB=nas:80\n")
+	r := start(t, &App{Path: p, Size: func() (int, int) { return 130, 30 }})
+	r.wait("1 FAIL")
+	r.send("jjjjd") // cpu, memory, disk, temperature, then the host line nas (3 checks)
+	r.wait("Remove all 3 checks of nas?")
+	has(t, flat(r.frame()), "dns, ssh, web.")
+	r.send("y")
+	r.wait("Removed 3 checks of nas.")
+	if got := read(t, p); strings.Contains(got, "TCP_") || !strings.Contains(got, "HTTP_PHOTOS") {
+		t.Fatalf("%q", got)
+	}
+	r.send("x")
+	r.waitNot("Removed 3 checks")
+	lacks(t, r.frame(), "dns", "ssh", "web", "nas")
+	r.send("jjjjd") // photos, the last one
+	r.wait("Remove photos?")
+	r.send("y")
+	r.wait("Removed photos.")
+	r.send("x")
+	r.waitNot("Removed photos.")
+	f := r.frame()
+	lacks(t, f, "photos", "FAIL", "HTTP 502") // the header no longer counts it
+	has(t, rows(f)[0], "no results yet")
+	if read(t, sf) != before {
+		t.Fatal("the state file was touched")
+	}
+	r.send("\x03")
 	r.finish()
 }
 
@@ -853,7 +858,7 @@ func TestDeadman(t *testing.T) {
 	defer srv.Close()
 	p := aliveCfg(t, "TELEGRAM_TOKEN=1:a\n")
 	r := start(t, &App{Path: p, Size: sized})
-	r.send("jjjjjj\r")
+	r.send("mj\r") // menu, Dead-man's switch
 	r.wait("[ Save ]")
 	check80(t, r.frame())
 	r.send(srv.URL + "/ping\r\r")
@@ -861,7 +866,9 @@ func TestDeadman(t *testing.T) {
 	if hits.Load() != 1 || !strings.Contains(r.frame(), "Ping OK") || !strings.Contains(read(t, p), "DEADMAN_URL="+srv.URL+"/ping\n") {
 		t.Fatal(hits.Load(), r.frame())
 	}
-	r.send("x") // back to the menu (cursor stays on Dead-man's switch), open it again: "off" switches it off
+	r.send("x") // back to the list; open it again: "off" switches it off
+	r.wait("Last result")
+	r.send("mj")
 	r.wait("every 2m")
 	r.send("\r")
 	r.wait("[ Save ]")
@@ -904,8 +911,8 @@ func TestTelegramFirstRun(t *testing.T) {
 		t.Fatal(st.Mode())
 	}
 	r.send("x")
-	r.wait("Menu")
-	r.send("q")
+	r.wait("Last result")
+	r.send("\x03")
 	r.finish()
 }
 
@@ -986,16 +993,21 @@ func TestSmallTerminal(t *testing.T) {
 
 func TestLargeTerminalFillsWindow(t *testing.T) {
 	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 120, 40 }})
-	r.wait("Dead-man's switch")
-	rs := rows(r.frame())
-	if len(rs) != 40 || len([]rune(rs[1])) != 120 || !strings.HasSuffix(rs[1], "╮") || !strings.HasPrefix(rs[35], "╰") {
-		t.Fatal(r.frame())
+	r.wait("Last result")
+	rs := checkSize(t, r.frame(), 120, 40)
+	lw, _ := splitW(120)
+	for y := 1; y <= 36; y++ { // the list and the pane use the whole height, 36 rows between the header and the hints
+		if col(rs[y], lw) != "│" {
+			t.Fatalf("row %d: no separator at %d: %q", y, lw, rs[y])
+		}
 	}
-	r.send("q")
+	has(t, rs[39], "↑↓ move", "q quit")
+	r.send("\x03")
 	r.finish()
 }
 
-func TestEscDuringCheckKeepsTheSavedCheck(t *testing.T) {
+// Esc while the probe runs goes back to the fields; nothing was saved.
+func TestEscDuringProbeSavesNothing(t *testing.T) {
 	started := make(chan struct{}, 1)
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started <- struct{}{}
@@ -1004,18 +1016,16 @@ func TestEscDuringCheckKeepsTheSavedCheck(t *testing.T) {
 	defer web.Close()
 	orig := "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"
 	p := newCfg(t, orig)
-	r := start(t, &App{Path: p})
-	r.send("j\r")
-	r.wait("Save and check")
-	r.send(web.URL + "\r\r")
+	r := start(t, &App{Path: p, Size: sized})
+	openAdd(r, kHTTP)
+	r.send(web.URL + "\r\r\r\r")
 	<-started
-	r.wait("Checking " + web.URL)
+	r.wait("Checking ...")
 	r.send("x\r") // ignored while the check runs
 	r.send("\x1b")
-	r.wait("Menu")
-	time.Sleep(100 * time.Millisecond)
-	// saved before the check ran: Esc leaves, the address is not lost
-	if got := read(t, p); !strings.HasPrefix(got, orig) || !strings.Contains(got, web.URL+" ") {
+	r.wait("Page must contain")
+	has(t, r.frame(), "[ Check ]")
+	if got := read(t, p); got != orig {
 		t.Fatalf("config %q", got)
 	}
 	r.send("\x03")
@@ -1026,11 +1036,10 @@ func TestStatusScreenStripsControlCharacters(t *testing.T) {
 	dir := t.TempDir()
 	sf := filepath.Join(dir, "state.json")
 	os.WriteFile(sf, []byte(`{"version":1,"checks":{"http:a":{"name":"a\u001b[2J","type":"http","reported":"OK","since":"2026-11-01T10:00:00Z","value":"v\u001b[2J\u009b31m"}}}`), 0o600)
-	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\n")})
-	r.send("\r")
+	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nHTTP_A=http://a/\n")})
 	r.wait("Services")
-	r.send("\r")
-	r.wait("[ Close ]")
+	r.send("jjjj\r")
+	r.wait("Type")
 	if f := r.raw(); strings.Contains(f, "\x1b[2J") || strings.Contains(f, "\u009b") {
 		t.Fatalf("%q", f)
 	}
@@ -1052,21 +1061,22 @@ func TestExploreModeWhenConfigUnreadable(t *testing.T) {
 	os.Chmod(p, 0)
 	t.Cleanup(func() { os.Chmod(p, 0o600) })
 	r := start(t, &App{Path: p})
-	r.wait("Add check")
-	r.send("j")
-	r.wait("Needs group little-wd")
-	for i := 1; i <= 4; i++ { // every changing action says the same
+	r.wait("Last result")
+	r.send("a") // every changing action says the same
+	r.wait(wantGroup)
+	r.send("x")
+	r.wait("Last result")
+	r.send("m")
+	r.wait("Notifications")
+	for i := 0; i < 3; i++ { // Telegram, Dead-man's switch, Settings
 		r.send("\r")
 		r.wait(wantGroup)
-		r.send("x")
-		r.wait("Menu")
-		if i < 4 {
-			r.send("j")
-		}
+		r.send("xm")
+		r.wait("Notifications")
+		r.send(strings.Repeat("j", i+1))
 	}
-	r.send("kkkk")
-	r.send("\r") // Status still opens
-	r.wait("Status")
+	r.send("\x1b") // Esc closes the menu, the list stays
+	r.wait("Last result")
 	if strings.Contains(r.out.String(), "SECRET") {
 		t.Fatal("config content shown")
 	}
@@ -1085,12 +1095,8 @@ func TestReadOnlyModeWhenDirNotWritable(t *testing.T) {
 	os.Chmod(dir, 0o500)
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	r := start(t, &App{Path: p})
-	r.wait("Add check")
-	r.send("\r") // Status works
-	r.wait("Services")
-	r.send("q")
-	r.wait("Menu")
-	r.send("jj\r") // Remove check
+	r.wait("Services") // the list works
+	r.send("jjjjd")    // cpu, memory, disk, temperature, b
 	r.wait(wantGroup)
 	r.send("x")
 	r.send("\x03")
@@ -1106,37 +1112,94 @@ func TestAddKeepsOtherLines(t *testing.T) {
 	defer web.Close()
 	older := `HTTP_IMMICH=http://192.0.2.9:2283 name="Immich Fotos" mode=lenient future=1`
 	p := aliveCfg(t, "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"+older+"\nHTTP_OLD="+web.URL+" contains=hello\n")
-	r := start(t, &App{Path: p})
-	r.wait("Add check")
-	r.send("j\r")
-	r.wait("Save and check")
-	r.send(web.URL + "\rmy web\r")
-	r.wait("Saved as my web.")
+	r := start(t, &App{Path: p, Size: sized})
+	r.wait("Last result")
+	openAdd(r, kHTTP)
+	r.send(web.URL + "\rmy web\r\r\r")
+	r.wait("Save adds it.")
+	has(t, flat(r.frame()), "is already watched as") // HTTP_OLD has this address: the focus is on Back
+	r.send("\x1b[D\r")                               // Save
+	r.wait("Added my web.")
 	got := read(t, p)
 	if !strings.Contains(got, "\n"+older+"\n") || !strings.Contains(got, "\nHTTP_OLD="+web.URL+" contains=hello\n") || !strings.HasSuffix(got, "HTTP_MY_WEB="+web.URL+` name="my web" mode=lenient`+"\n") {
 		t.Fatalf("%q", got)
 	}
-	r.send("\x1b")
-	r.wait("Menu")
-	r.send("j\r") // Remove check
+	r.send("x")
 	r.wait("Immich Fotos")
 	has(t, r.frame(), "my web", "old")
 	r.send("\x03")
 	r.finish()
 }
 
-// A check the daemon has no result for yet shows [?], but only when there is any state.
-func TestRemoveListUnknownMark(t *testing.T) {
+// Edit opens the mask filled in. The same name keeps the key, so the history stays; a new name is a new
+// check in the old one's place; a line with an option the mask cannot show is left to the file.
+func TestEditCheck(t *testing.T) {
+	_, port := listener(t)
+	_, port2 := listener(t)
+	for _, c := range []struct {
+		name, line string
+		keys       string
+		wait       string // on screen before Save, or the refusal
+		want       string // the config line(s) afterwards
+	}{
+		{"same name keeps the key", `TCP_NAS_SSH=127.0.0.1:1 name="NAS ssh"`, "\x1b[A\x7f" + port + "\r\r", "Save changes it.",
+			`TCP_NAS_SSH=127.0.0.1:` + port + ` name="NAS ssh"` + "\nPING_Z=127.0.0.1\n"},
+		{"new name is a new check", `TCP_NAS_SSH=127.0.0.1:` + port2 + ` name="NAS ssh"`, strings.Repeat("\x7f", 7) + "NAS shell\r", "New name, so a new check: the history of NAS ssh is removed.",
+			`TCP_NAS_SHELL=127.0.0.1:` + port2 + ` name="NAS shell"` + "\nPING_Z=127.0.0.1\n"},
+		{"unknown option stays in the file", `TCP_NAS_SSH=127.0.0.1:1 name="NAS ssh" future=1`, "", "cannot show this line without losing part of it",
+			`TCP_NAS_SSH=127.0.0.1:1 name="NAS ssh" future=1` + "\nPING_Z=127.0.0.1\n"},
+	} {
+		sf := writeState(t, ent{"tcp", "nas_ssh", "OK", "port open", 0, time.Time{}, time.Time{}}, ent{"ping", "z", "OK", "ping answers", 0, time.Time{}, time.Time{}})
+		state.Beat(sf, time.Now())
+		p := newCfg(t, "STATE_FILE="+sf+"\n"+c.line+"\nPING_Z=127.0.0.1\n")
+		orig := read(t, p)
+		r := start(t, &App{Path: p, Size: sized})
+		r.wait("nas_ssh")
+		r.send("jjjjje")  // cpu, memory, disk, temperature, the host, nas_ssh
+		if c.keys == "" { // refused: the file is not touched, the message names it
+			r.wait(c.wait)
+			has(t, r.frame(), "Edit TCP_NAS_SSH in "+p+" instead.")
+			r.send("x")
+			r.wait("Last result")
+			if read(t, p) != orig {
+				t.Errorf("%s: file changed:\n%s", c.name, read(t, p))
+			}
+			if _, err := os.Stat(p + ".bak"); err == nil {
+				t.Errorf("%s: a backup means a write", c.name)
+			}
+			r.send("\x03")
+			r.finish()
+			continue
+		}
+		r.wait("nothing changes until Save")
+		has(t, r.frame(), "Ports     ", "127.0.0.1", "A new name makes a new check")
+		r.send(c.keys)
+		r.wait(c.wait)
+		if read(t, p) != orig {
+			t.Errorf("%s: written before Save", c.name)
+		}
+		r.send("\r")
+		r.wait("Changed")
+		if got := read(t, p); !strings.HasSuffix(got, c.want) || strings.Count(got, "TCP_") != 1 {
+			t.Errorf("%s: got\n%s", c.name, got)
+		}
+		r.send("x") // back to the list
+		r.wait("Last result")
+		r.send("\x03")
+		r.finish()
+	}
+}
+
+func TestListUnknownMark(t *testing.T) {
 	for _, withState := range []bool{true, false} {
 		sf := filepath.Join(t.TempDir(), "none.json")
 		if withState {
 			sf = writeState(t, ent{"tcp", "b", "OK", "open", 0, time.Time{}, time.Time{}})
+			state.Beat(sf, time.Now())
 		}
 		p := newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\nTCP_NEW=h:2\n")
 		r := start(t, &App{Path: p})
-		r.wait("Add check")
-		r.send("jj\r") // Remove check
-		r.wait("Watches")
+		r.wait("new") // a check the daemon has no result for yet is listed all the same
 		var b, n string
 		for _, row := range rows(r.frame()) {
 			if strings.Contains(row, " b ") {
@@ -1146,10 +1209,10 @@ func TestRemoveListUnknownMark(t *testing.T) {
 				n = row
 			}
 		}
-		if withState && (!strings.Contains(b, "[OK]") || !strings.Contains(n, "[?]")) {
+		if withState && (!strings.Contains(b, "OK") || !strings.Contains(n, "checking")) {
 			t.Fatalf("%q\n%q", b, n)
 		}
-		if !withState && (strings.Contains(b, "[") || strings.Contains(n, "[")) {
+		if !withState && (strings.Contains(b, "OK") || strings.Contains(n, "checking")) { // no state: no word to show
 			t.Fatalf("%q\n%q", b, n)
 		}
 		r.send("\x03")
@@ -1157,7 +1220,7 @@ func TestRemoveListUnknownMark(t *testing.T) {
 	}
 }
 
-func TestDetailsHelp80(t *testing.T) { // details dialog of a failing check with its "what to do"
+func TestDetailsHelp80(t *testing.T) { // the details of a failing check with its "what to do"
 	cfg := fixture(t)
 	sf := cfgValue(t, cfg, "STATE_FILE")
 	b, err := os.ReadFile(sf)
@@ -1170,26 +1233,15 @@ func TestDetailsHelp80(t *testing.T) { // details dialog of a failing check with
 		t.Fatal(err)
 	}
 	r := start(t, &App{Path: cfg, Size: sized})
-	r.send("\rjjjjjj\r")
-	r.wait("[ Close ]")
+	r.send("jjjjjj\r")
+	r.wait("What to do")
 	f := r.frame()
 	rs := check80(t, f)
-	has(t, f, "connection refused", "What to do:", "Maybe the service is stopped, or it listens", "sent at")
-	top, bottom := -1, -1
-	for i, l := range rs {
-		if strings.Contains(l, "╭") && top < 0 {
-			top = i
-		}
-		if strings.Contains(l, "╰") {
-			bottom = i
-		}
-	}
-	if top < 1 || bottom < 0 || bottom > 21 { // the dialog fits between the header and the key line
-		t.Fatalf("dialog rows %d..%d:\n%s", top, bottom, f)
-	}
-	has(t, r.raw(), "38;5;245;48;5;236mWhat to do:")
-	r.send("\r")
-	r.wait("↑↓ move  Enter details")
+	has(t, f, "connection refused", "Maybe the service is stopped, or it listens", "last message")
+	has(t, rs[23], "Esc back")
+	has(t, r.raw(), "1;38;5;80;48;5;234mWhat to do")
+	r.send("\x1b")
+	r.wait("Enter details")
 	r.send("\x03")
 	r.finish()
 }
@@ -1211,28 +1263,16 @@ func cfgValue(t *testing.T, p, key string) string {
 }
 
 // TestMain points RUNTIME_DIRECTORY at a directory that does not exist, so no test depends on
-// (or writes to) the /run/little-watchdog of the host it runs on.
+// (or writes to) the /run/little-watchdog of the host it runs on, and the default state file
+// at a temp path, so none reads the /var/lib/little-watchdog of the host.
 func TestMain(m *testing.M) {
 	d, err := os.MkdirTemp("", "lw-run-")
 	if err != nil {
 		panic(err)
 	}
 	os.Setenv("RUNTIME_DIRECTORY", filepath.Join(d, "run"))
+	config.DefaultStateFile = filepath.Join(d, "default-state.json") // never the host's /var/lib/little-watchdog
 	code := m.Run()
 	os.RemoveAll(d)
 	os.Exit(code)
-}
-
-// Before anything is saved, an empty address is still a mistake: the form stays and says so.
-func TestAddEmptyLeaves(t *testing.T) {
-	r := start(t, &App{Path: aliveCfg(t, "TCP_A=h:1\n"), Size: sized})
-	r.send("j\r")
-	r.wait("Save and check")
-	r.send("\r") // Enter on the empty address: nothing to add, back to the menu
-	r.wait("Remove check")
-	if strings.Contains(r.frame(), "Error:") {
-		t.Fatalf("empty address is no error:\n%s", r.frame())
-	}
-	r.send("\x03")
-	r.finish()
 }

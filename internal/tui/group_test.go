@@ -40,11 +40,11 @@ func TestHostOf(t *testing.T) {
 }
 
 // rowText is the rows as text: "# head", "@ host", or the entry's name.
-func rowText(rows []srow, ents []state.Entry) (out []string) {
+func rowText(rows []lrow, ents []state.Entry) (out []string) {
 	for _, r := range rows {
 		switch {
-		case r.host:
-			out = append(out, "@ "+r.hdr)
+		case r.host != "":
+			out = append(out, "@ "+r.host)
 		case r.hdr != "":
 			out = append(out, "# "+r.hdr)
 		default:
@@ -65,7 +65,9 @@ func TestBuildRowsGroupsByHost(t *testing.T) {
 		e("ping", "nas", checks.OK), e("ping", "router", checks.OK), e("ping", "v6", checks.OK),
 		e("tcp", "gone", checks.OK), e("tcp", "ssh", checks.OK),
 	}
-	hosts := hostsOf(&config.Config{Checks: []config.CheckSpec{
+	cfg := config.Defaults()
+	cfg.MemMinAvail, cfg.DiskMinFree, cfg.TempMaxC = 0, 0, 0 // only the cpu: it has a state entry, the others are off
+	cfg.Checks = []config.CheckSpec{
 		{Type: "http", Name: "immich", Target: "http://192.168.1.10:2283/"},
 		{Type: "http", Name: "jellyfin", Target: "http://192.168.1.10:8096"},
 		{Type: "http", Name: "router web", Target: "http://192.168.1.9/"},
@@ -75,24 +77,28 @@ func TestBuildRowsGroupsByHost(t *testing.T) {
 		{Type: "ping", Name: "router", Target: "192.168.1.9"},
 		{Type: "ping", Name: "v6", Target: "fe80::1"},
 		{Type: "tcp", Name: "ssh", Target: "192.168.1.10:22"}, // groups with the ping and web checks of its host
+		{Type: "tcp", Name: "new", Target: "192.168.1.9:80"},  // in the config, no result yet: listed all the same
 		// tcp:gone is in the state only: no host, it stays with the single checks
-	}})
-	rows, ents := buildRows(es, hosts)
+	}
+	rows, ents, _ := buildRows(es, cfg)
 	want := []string{
-		"# This machine", "cpu",
-		"# Services", "site", "gone",
-		"@ 192.168.1.9", "router web", "router",
+		"# This machine", "cpu", "memory", "disk", "temperature",
+		"# Hosts", "@ 192.168.1.9", "router web", "new", "router",
 		"@ 192.168.1.10", "immich", "jellyfin", "ssh", "nas",
 		"@ fe80::1", "v6 web", "v6",
+		"# Services", "site", "gone",
 	}
 	if got := rowText(rows, ents); !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows:\n%q\nwant\n%q", got, want)
+	}
+	if isOff(ents[0]) || !isOff(ents[1]) {
+		t.Fatalf("cpu has a result, memory is off: %+v %+v", ents[0], ents[1])
 	}
 	// a state change moves nothing
 	for i := range es {
 		es[i].Reported, es[i].Fails = checks.FAIL, 3
 	}
-	rows2, ents2 := buildRows(es, hosts)
+	rows2, ents2, _ := buildRows(es, cfg)
 	if got := rowText(rows2, ents2); !reflect.DeepEqual(got, want) {
 		t.Fatalf("rows moved after a state change:\n%q", got)
 	}
@@ -113,23 +119,24 @@ func groupCfg(t *testing.T) string {
 
 func TestGroupsWithThePanel(t *testing.T) {
 	r := start(t, &App{Path: groupCfg(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t, true)})
-	r.send("\r")
-	r.wait("Last result")
 	r.wait("load 1/5/15 min")
 	rs := checkSize(t, r.frame(), 130, 30)
-	tw, _ := panelSplit(130, 128)
-	has(t, rs[7], "    127.0.0.1")
-	if col(rs[7], 1+tw) != "│" {
-		t.Fatalf("separator gone on the host line: %q", rs[7])
+	lw, _ := splitW(130)
+	has(t, rs[7], "Hosts")
+	has(t, rs[8], "127.0.0.1", "2 checks") // the host line, with its checks below
+	if col(rs[8], lw) != "│" {
+		t.Fatalf("separator gone on the host line: %q", rs[8])
 	}
-	r.send("jj")
+	r.send("jjjj") // memory, disk, temperature, then the host line
+	r.wait("│ 127.0.0.1")
+	has(t, r.frame(), "web", "box") // the pane sums the host up, with each of its checks
+	r.send("j")
 	r.wait("Address   http://127.0.0.1:1/")
 	r.send("\x03")
 	r.finish()
 }
 
-// With many checks the list scrolls; the host line of the first group shows at the top.
-func TestGroupsScroll(t *testing.T) {
+func TestGroupsScroll(t *testing.T) { // with many checks the list scrolls; the cursor stays in view
 	var es []ent
 	var cfg strings.Builder
 	for i := range 30 { // c00 .. c29 on 10.0.0.1 to 10.0.0.3 by turns
@@ -140,22 +147,22 @@ func TestGroupsScroll(t *testing.T) {
 	sf := writeState(t, es...)
 	state.Beat(sf, time.Now())
 	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\n"+cfg.String()), Size: sized})
-	r.send("\r")
 	r.wait("10.0.0.1")
 	rs := check80(t, r.frame())
-	has(t, rs[3], "Services")
-	has(t, rs[4], "    10.0.0.1")
-	r.send(strings.Repeat("j", 29))
-	r.wait("c29: OK") // the last check of 10.0.0.3, at the bottom of the window
+	has(t, rs[7], "Hosts")
+	has(t, rs[8], "10.0.0.1", "10 checks")
+	lacks(t, r.frame(), "c29")
+	r.send(strings.Repeat("j", 4+3+29)) // four machine lines, three host lines, 29 checks down
+	r.wait("c29: OK")
 	rs = check80(t, r.frame())
-	has(t, rs[18], "c29")
-	has(t, r.frame(), "    10.0.0.3")
-	lacks(t, r.frame(), "Services")
-	r.send(strings.Repeat("k", 29))
-	r.wait("c00: OK")
+	has(t, rs[20], "c29") // the last line of the list is the last row of the window
+	has(t, r.frame(), "10.0.0.3")
+	lacks(t, r.frame(), "This machine")
+	has(t, rs[1], "State") // the column heads stay
+	r.send(strings.Repeat("k", 100))
+	r.wait("cpu: ")
 	rs = check80(t, r.frame())
-	has(t, rs[3], "Services")
-	has(t, rs[4], "    10.0.0.1")
+	has(t, rs[2], "This machine")
 	r.send("\x03")
 	r.finish()
 }

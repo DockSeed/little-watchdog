@@ -163,7 +163,7 @@ func hostCurve(cs []state.HostCell, n int, lo, hi float64) (s string, top float6
 	return sb.String(), top, true
 }
 
-// hostRows describes the five host curves: label, series, scale and the unit of the peak text.
+// hostRows describes the host curves (the pressure series the daemon keeps is not drawn: nothing here acts on it): label, series, scale and the unit of the peak text.
 var hostRows = []struct {
 	label, name string
 	lo, hi      float64
@@ -173,7 +173,6 @@ var hostRows = []struct {
 	{"  RAM", state.HostRAM, 0, 100, "%"},
 	{"  disk", state.HostDisk, 0, 100, "%"},
 	{"  temp", state.HostTemp, 20, 80, " C"},
-	{"  waited", state.HostPSI, 0, 10, "%"}, // a floor of 10 %: a quiet machine stays flat
 }
 
 func peakText(v float64, unit string) string {
@@ -206,7 +205,7 @@ func (m *model) historyBlock(now time.Time, w int) (rs []prow) {
 	if len(rs) == 0 {
 		return nil
 	}
-	return append([]prow{{{"Last 24 h, peak per " + per(n), sRowDim}}}, rs...)
+	return append([]prow{{{"Last 24 h, one bar = " + per(n) + ", highest value", sRowDim}}}, rs...)
 }
 
 // checkHistory is the curves of the check under the cursor: how often it answered and how fast,

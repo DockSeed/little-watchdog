@@ -450,3 +450,19 @@ func TestRemoveStateLeavesLinksAlone(t *testing.T) {
 		t.Fatal("regular heartbeat stays")
 	}
 }
+
+func TestInvalidConfigNoticeHasTheFixHint(t *testing.T) {
+	r := newRL(t, tok)
+	ctx := context.Background()
+	r.a.Cycle(ctx)
+	r.write(r.body(tok, "TCP_X=nonsense"))
+	r.a.Cycle(ctx)
+	r.a.Cycle(ctx)
+	r.a.Cycle(ctx)
+	got := strings.Join(r.f.Texts(), "\n")
+	want := "❌ <b>testhost</b>: the config file has a problem, so the previous one stays in use: config line"
+	hint := "\nFix it in little-wd or in <code>" + r.path + "</code>. <code>little-wd check</code> tests the file."
+	if !strings.Contains(got, want) || !strings.Contains(got, hint) || strings.Contains(got, "starts by itself") {
+		t.Fatalf("%q", got)
+	}
+}

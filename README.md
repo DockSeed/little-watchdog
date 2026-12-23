@@ -1,8 +1,8 @@
 # little-watchdog
 
 A small watchdog for your homelab. It checks your machines and services once a
-minute and tells you on Telegram when one stops answering, and again when it is
-back.
+minute and tells you when one stops answering, and again when it is back: in the
+program, and on Telegram if you set that up.
 
 ![Status screen of little-wd: twelve checks, the check Photos failing](docs/images/status.png)
 
@@ -10,7 +10,7 @@ back.
   address, done. No web interface, no open port.
 - **Watches** pings, web pages, ports, and its own machine (disk, memory,
   temperature, CPU).
-- **Tells you** on Telegram. A dead-man's switch (Healthchecks.io) tells you
+- **Tells you** in the list and the service log, or on Telegram (optional). A dead-man's switch (Healthchecks.io) tells you
   when the watchdog itself stops.
 - **Small.** One static binary, about 10 MB of RAM (measured with a handful of
   checks, 15 MB with 40). Linux with systemd.
@@ -30,8 +30,10 @@ sudo apt install ./little-watchdog_0.6.2_*.deb
 1. Answer `y` when the installer asks to add you to the group `little-wd`.
 2. Log out and in again. Close an SSH session completely; a new shell is not
    enough.
-3. Run `little-wd`. It greets you and opens the menu: **Add check** for a
-   first address, then **Telegram**.
+3. Run `little-wd`. It greets you; Enter starts **Add check** to pick what to watch
+   (host, TCP port, web address, ping, this machine). After the first check it asks once
+   whether to set up Telegram or show alarms here only. Later `a` adds more, `m` opens
+   the menu with **Telegram**.
 
 Full guide, with verifying the download: [docs/setup.md](docs/setup.md).
 

@@ -6,88 +6,138 @@ quitting `little-wd` does not stop it.
 
 The pictures show a demo homelab, taken from little-wd 0.6.0.
 
-## Menu
-
-| Entry | Does | Shows next to it |
-|---|---|---|
-| Status | the list of all checks | all OK, or which checks fail |
-| Add check | watch a new address | |
-| Remove check | stop watching a check, also a system check | number of checks |
-| System checks | limits for this machine: CPU, memory, disk, temperature | how many are on |
-| Settings | check interval, alarm and all-clear rounds, timeout, state in RAM | the current values |
-| Telegram | pair a bot | linked, last message; "not set up: no alarms are sent" without a bot |
-| Dead-man's switch | Healthchecks ping URL and interval | last ping |
-| Quit | leave `little-wd` | |
-
-The bottom line of the menu shows what little-wd itself costs: RAM, CPU and
-disk writes.
-
-## Status
+## The list
 
 ![Status at 80 columns: system checks, then services grouped by host, Photos failing](images/status.png)
 
-One line per check: **This machine** first, then **Services**. Checks of one
-host stand together under its name (the IP or host name from the address,
-without port or path). A host with a single check gets no extra line.
+`little-wd` opens on the list of checks. There is no menu in front of it: what
+is wrong shows at once, and every action is a key on the list, shown in the
+bottom line.
+
+One line per check, in three groups: **This machine** (CPU, memory, disk,
+temperature), then **Hosts** (each host with two or more checks, under its name:
+the IP or host name from the address, without port or path), then **Services**
+(checks alone on their host). A host line shows the worst state of its checks.
+A check the config has but the service has no result for yet is listed as `checking`;
+a machine check that is switched off is listed as `off`. The four machine checks are on
+from the start; `e` on one changes its limit or switches it off.
 
 | Column | Means |
 |---|---|
-| State | `[OK]`, `[FAIL]`; `[2/3]` = 2 of 3 tries failed, no alarm yet; `[?]` = no result yet |
-| Last result | what was checked, then the time: `web 200, 41 ms`, `port open, 1 ms`, `ping answers, 3 ms` |
-| Checked | time of the saved result; an unchanged result is saved every 10 minutes, so the details add the daemon's last round when that is later: `17:51, saved result (last round 17:54)` |
-| Since | when this state began (an OK at most since the service start) |
+| State | `OK`, `FAIL`, or `checking`: no result yet, or the last try failed and `FAIL` is not shown yet |
+| Last result | what was checked: `web 200, 41 ms`, `port open, 1 ms`, `ping answers, 3 ms` |
+| Since | when this state began (an OK at most since the service start); left out below 56 columns of list |
 
-A yellow `[OK]` answers, but not as the address promised: `port open, no
-website`. It sends no alarm. After a FAIL, `back 1/2` counts the good tries
-until the all-clear.
+A yellow `OK` answers, but not as the address promised: `port open, no
+website`. It sends no alarm. The counters ("1 of 3 tries failed", "1 of 2 good
+tries after a FAIL") are in the details, in a sentence.
 
-- Enter opens the details of a check.
-- `a` adds a check on the host of the selected line: the address starts with
-  the host, type only the port (`:22`, or several: `:22,80`) and a name.
+| Key | Does |
+|---|---|
+| `a` | add a check; on a host or a check with a host, the TCP port form with the address filled in |
+| `e` | edit the check under the cursor; on a machine check, its limit and on or off |
+| `d` | remove the check, or on a host line all its checks (they are listed first), after asking |
+| Enter | show the check in full (narrow terminals, see below) |
+| `m` | the menu |
+| `?` | the keys |
+| `q` | quit, after asking |
 
 ## Details
 
 ![Details of the failing check Photos: state, last result, the last 30 minutes and what to do](images/details.png)
 
-- **State**, **Last** result and **Address**.
+The details follow the cursor; they need no Enter on a wide terminal. On a
+narrow one, Enter shows them over the whole screen and Esc comes back.
+
+- **Type**, **Address** and **Text** (for a web check), for a machine check the
+  **Alarm** limit.
+- **State** in one sentence: since when, how many tries failed, when `FAIL` is
+  shown. **Result**, and when it was **Checked**. When Telegram is set up, the
+  **Telegram** line says when it last sent something for this check, or that it is not
+  reachable. Without Telegram there is no such line.
 - **The last 30 minutes**: every measurement as a curve, failures in red, and
   one line on what came before the last failed try.
 - **The last 24 hours**: how often it answered and how fast. With many checks
   the history is shorter, see [Limits](config.md#limits).
 - **What to do**: a short hint for this kind of error, only while the check
   fails. Telegram does not repeat it.
-- When the last Telegram message for this check was sent.
 
-On a low terminal the curves are left out first.
+On a host line the details list the host's checks and how each stands.
+Below the details, if there is room: this machine, with load, uptime and the last
+24 hours as curves of CPU, RAM, disk and temperature (one bar is the highest value
+of that stretch). On a low terminal the curves are left out first, then the machine
+block.
 
-## Add check
+## Add check, edit, remove
 
 ![The Add check form](images/add-check.png)
 
-Type an address, optionally a name, press Enter. How each address is watched:
-[setup guide](setup.md#2-first-check). Enter saves at once, checks once and
-shows the result, one line per check; the form then waits for the next
-address. `host:22,80,443` makes one TCP check per port. Esc leaves.
+`a` asks what to watch: Host, TCP port, HTTP(S), Ping or This machine. Each has a short form
+with only the fields it needs; the name is always optional. A Host is one address
+with a choice of Ping, "alive via TCP port" (for a machine that blocks ping, with
+its port field) or "no alive check", and a list of TCP ports. `host:22,80,443` makes
+one TCP check per port, also in the TCP port form. HTTP(S) can require a 2xx status
+and a text on the page. This machine is one form for CPU, memory, disk and temperature
+(on or off) and the disks to watch, for example `/,/data`; it is not probed, the
+limits stay with `e` on each check.
 
-## Wide terminals
+Nothing is saved when you press Enter on the last field. The checks run once and
+show one result line each; then Save writes the config. A failed result can be saved
+too, with Save anyway, for a service that is down right now. Back returns to the
+fields, Discard (or Esc in the fields) writes nothing. A long list of results shows the
+failed ones first.
 
-![The menu at 160 columns: a side panel with the failing check and this machine's last 24 hours](images/menu-wide.png)
+Before Save the form also says:
+
+- when the same address (same type and target) is already watched; the focus
+  is then on Back;
+- when an edit changed the port or address but left a name that still spells the
+  old one (`Local 3030`, now port 22): Save keeps the name, "Rename and save" uses
+  the fitting name (`Local 22`). A new name is a new check and its history starts
+  empty.
+
+`e` opens the same form for the check under the cursor, filled in. The same name
+keeps the check and its history; a new name makes a new check and removes the old
+one, and the form says so before Save. A line with an option the form cannot show is
+not edited here: the form names the line to change in the config file. On a machine
+check, `e` opens its limit with the choice **Check: on / off**; that is the one way
+to switch such a check on or off.
+
+`d` asks "Remove ...?" and removes the check from the config only after you
+choose Remove. On a host line it asks "Remove all 3 checks of nas.lan?", lists
+them and removes them all. A removed check leaves the list at once.
+
+After the very first check of a fresh start (no config file yet) `little-wd`
+asks once about notifications: **Set up Telegram** or **No, show here only**.
+Both are fine. Nothing is stored for the second answer, the config file exists
+from then on and the question is not asked again; Telegram stays in the menu.
+
+## Menu
+
+`m` opens what does not belong to one check:
+
+| Entry | Does | Shows next to it |
+|---|---|---|
+| Telegram | pair a bot | linked, last message; "off: alarms show here and in the journal" without a bot |
+| Dead-man's switch | Healthchecks ping URL and interval | last ping |
+| Settings | check interval, alarm and all-clear tries; under Advanced: timeout, state in RAM | the current values |
+| Quit | leave `little-wd` (asks first) | |
+
+Settings shows, in a dim line under the fields, what little-wd itself costs: RAM,
+CPU and disk writes.
+
+## Wide and narrow terminals
+
+![The list at 160 columns: the details of the check under the cursor and this machine's last 24 hours](images/menu-wide.png)
 
 | Width | Layout |
 |---|---|
-| 80×24 | enough for everything, in one column |
-| from 120 columns | a panel on the right |
-| wider | nothing new; the extra columns go to the list |
+| from 100 columns | two columns: the list on the left (46 to 90 columns), on the right the details of the line under the cursor |
+| 80×24 and anything below 100 | one column; Enter, `a`, `m` and `?` take the whole screen, Esc comes back |
 
-The panel shows:
-
-- in the menu: every failing or unstable check, with since when and why, or one
-  line that all is OK;
-- in Status: the selected check, with how often it answered and how fast over
-  the last 24 hours (shorter with many checks, see [Limits](config.md#limits));
-- below it, this machine: load, "waited" (how long tasks waited for CPU, RAM
-  and disk, from the kernel's PSI), uptime, and the last 24 hours as curves of
-  CPU, RAM, disk, temperature and waiting time.
+Add check, edit, remove, the menu, Settings, Telegram, the Dead-man's switch and
+the help open in the right column, beside the list, and take its place in the one-column
+layout. Input fields stop at 40 columns; a longer text scrolls inside the field.
 
 ## Keys
 
@@ -95,16 +145,14 @@ The panel shows:
 
 | Key | Does |
 |---|---|
-| ↑ ↓ or `j` `k` | move |
-| Enter | open the entry, show details |
+| ↑ ↓ or `j` `k`, Home, End | move in the list |
+| `a` `e` `d` | add, edit, remove (see above) |
+| Enter | narrow terminal: show the check in full |
+| `m` | menu |
 | Tab | next field or button |
 | Ctrl-R | show or hide a secret you type (bot token, ping URL) |
-| Space | System checks: turn a check on or off |
-| `a` | Status: add a check on this host |
-| Esc | back to the menu, close a window |
-| `q` | quit in the menu, back elsewhere |
-
-Esc in the menu asks before quitting.
+| Esc | back, close; it never quits |
+| `q` | quit, after asking (from the list) |
 
 ## Terminal and colours
 

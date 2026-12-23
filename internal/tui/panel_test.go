@@ -73,108 +73,98 @@ func col(row string, x int) string { return string([]rune(row)[x]) }
 
 func TestStatusPanel130(t *testing.T) {
 	r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t, true)})
-	r.send("\r")
-	r.wait("Last result")
 	r.wait("load 1/5/15 min")
 	f := r.frame()
 	rs := checkSize(t, f, 130, 30)
-	tw, pw := panelSplit(130, 128)
-	if tw+pw+1 != 128 || tw < 70 {
-		t.Fatal(tw, pw)
+	lw, rw := splitW(130)
+	if lw+rw+1 != 130 {
+		t.Fatal(lw, rw)
 	}
-	for y := 2; y < 25; y++ { // the separator runs down the inner area
-		if col(rs[y], 1+tw) != "│" {
-			t.Fatalf("row %d: no separator at %d: %q", y, 1+tw, rs[y])
+	for y := 1; y <= 26; y++ { // the separator runs down the whole area
+		if col(rs[y], lw) != "│" {
+			t.Fatalf("row %d: no separator at %d: %q", y, lw, rs[y])
 		}
 	}
-	has(t, rs[2], "State", "Check", "Last result", "Since")
-	has(t, rs[4], "[OK]", "cpu", "5% (20s avg)")
+	has(t, rs[1], "State", "Check", "Last result", "Since")
+	has(t, rs[3], "OK", "cpu", "5% (20s avg)")
 	// block 1: the check under the cursor
-	has(t, f, "Type      cpu", "State     OK since", "Result    5% (20s avg)", "Checked", "Telegram  no message yet")
-	// block 2: this machine
+	has(t, f, "Type      cpu", "State     OK since", "Result    5% (20s avg)", "Checked")
+	has(t, f, "Telegram  no message yet")
+	// block 2: this machine, right below it, not at the bottom of the pane
 	host, _ := os.Hostname()
 	has(t, f, host+" right now", "load 1/5/15 min 0.52 0.40 0.31 on "+plural(runtime.NumCPU(), "CPU", "CPUs"),
-		"waited          10s    60s    5m", "  CPU           1.25%  0.50%  0.10%", "  RAM           0.00%  0.00%  0.00%",
-		"  disk          4.00%  2.00%  1.00%", "up since boot   3 d 4 h")
-	if !strings.Contains(rs[24], "up since boot") { // anchored at the bottom of the panel
-		t.Fatalf("machine block not at the bottom:\n%s", f)
+		"uptime          3 d 4 h")
+	lacks(t, f, "waited", "10s    60s", "1.25%") // the pressure files are there, the pane does not show them
+	head, last := -1, -1
+	for i, row := range rs {
+		if strings.Contains(row, "│ Telegram") {
+			last = i
+		}
+		if strings.Contains(row, host+" right now") {
+			head = i
+		}
 	}
-	// cursor moves change block 1, the table keeps its cursor bar
-	r.send("jjjjjj") // cpu, disk, temperature, dns, router, then 192.0.2.12: nextcloud, photos
+	if head < 0 || last < 0 || head-last > 2 {
+		t.Fatalf("a gap between the blocks (%d..%d):\n%s", last, head, f)
+	}
+	// cursor moves change block 1, the list keeps its cursor bar
+	r.send("jjjjjj") // memory, disk, temperature, 192.0.2.12, nextcloud, photos
 	r.wait("Address   http://192.0.2.12:2283/")
 	f = r.frame()
-	has(t, f, "photos: failing since", "State     FAIL since", "(3 of 3 tries)", "Result    dial tcp 192.0.2.12:2283:", "Telegram  last message")
+	has(t, f, "State     FAIL since", "after 3 tries failed in a row", "Result    dial tcp 192.0.2.12:2283:")
 	lacks(t, f, "Type      cpu")
-	has(t, r.raw(), "1;38;5;203;48;5;234mFAIL") // FAIL in the panel is red
-	r.send("kkk")
+	has(t, r.raw(), "1;38;5;203;48;5;234mFAIL") // FAIL in the pane is red
+	r.send("j")
 	r.wait("Type      tcp")
-	has(t, r.frame(), "Address   h:53", "Telegram  no message yet")
+	has(t, r.frame(), "Address   h:53")
 	r.send("?")
-	r.wait("[ Close ]")
-	has(t, r.frame(), "From 120 columns a panel on the right shows this machine, and", "what needs a look (menu) or the selected check (Status).")
+	r.wait("never quits")
+	has(t, r.frame(), "The pane on the right follows the cursor")
 	r.send("\x03")
 	r.finish()
 }
 
 func TestStatusPanel160(t *testing.T) {
 	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 160, 40 }, Proc: fakeProc(t, true)})
-	r.send("\r")
-	r.wait("Last result")
 	r.wait("load 1/5/15 min")
 	f := r.frame()
 	rs := checkSize(t, f, 160, 40)
-	tw, _ := panelSplit(160, 158)
-	if col(rs[10], 1+tw) != "│" || !strings.HasSuffix(rs[10], "│") {
+	lw, _ := splitW(160)
+	if col(rs[10], lw) != "│" {
 		t.Fatalf("%q", rs[10])
 	}
-	has(t, rs[2], "Type", "Checked")
-	has(t, f, "1.25%", "Type      cpu")
+	has(t, rs[1], "Last result", "Since")
+	has(t, f, "Type      cpu")
 	lacks(t, f, "little-wd       ", "no footprint")
 	r.send("\x03")
 	r.finish()
 }
 
-func TestStatusPanelNoPSIAndErrors(t *testing.T) {
+func TestStatusPanelErrors(t *testing.T) {
 	proc := fakeProc(t, false)
 	os.Remove(filepath.Join(proc, "loadavg"))
 	os.WriteFile(filepath.Join(proc, "uptime"), []byte("garbage\n"), 0o600)
 	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 160, 40 }, Proc: proc})
-	r.send("\r")
-	r.wait("Last result")
-	r.wait("waited")
-	has(t, r.frame(), "waited          /proc limited", "load 1/5/15 min not found", "up since boot   unexpected format")
-	lacks(t, r.frame(), "10s    60s")
-	r.send("\x03")
-	r.finish()
-	os.WriteFile(filepath.Join(proc, "loadavg"), []byte("0.52 0.40 0.31 1/234 5678\n"), 0o600)
-	r = start(t, &App{Path: fixture(t), Size: func() (int, int) { return 160, 40 }, Proc: proc})
-	r.send("\r")
-	r.wait("Last result")
-	r.wait("waited          no PSI (kernel or psi=0)")
+	r.wait("load 1/5/15 min not found")
+	has(t, r.frame(), "uptime          unexpected format")
+	lacks(t, r.frame(), "waited", "no PSI")
 	r.send("\x03")
 	r.finish()
 }
 
-// A low wide terminal keeps the machine block whole: target and result go to one line, then the block goes.
 func TestStatusPanelLow(t *testing.T) {
-	for _, c := range []struct {
-		h       int
-		machine bool
-		result  string
-	}{{24, true, "connection refused"}, {19, false, "connection refused"}, {22, true, "connect:~"}} {
-		r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, c.h }, Proc: fakeProc(t, true)})
-		r.send("\rjjjjjj")
+	for _, h := range []int{24, 18, 14} {
+		r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, h }, Proc: fakeProc(t, true)})
+		r.send("jjjjjj")
 		r.wait("Address   http://192.0.2.12:2283/")
 		f := r.frame()
-		rs := checkSize(t, f, 130, c.h)
-		has(t, f, "Telegram  last message", c.result)
-		if c.machine {
-			has(t, f, "right now", "load 1/5/15 min", "waited", "  disk ", "up since boot")
-			if !strings.Contains(rs[c.h-6], "up since boot") {
-				t.Fatalf("%d rows: last line of the machine block missing:\n%s", c.h, f)
-			}
-		} else {
-			lacks(t, f, "right now", "load 1/5/15", "waited", "up since boot")
+		checkSize(t, f, 130, h)
+		has(t, f, "connect")
+		if strings.Contains(f, "right now") != strings.Contains(f, "uptime") { // the machine block goes as a whole, never half
+			t.Fatalf("%d rows: half a machine block:\n%s", h, f)
+		}
+		if h == 24 {
+			has(t, f, "right now", "load 1/5/15 min", "  disk ")
 		}
 		r.send("\x03")
 		r.finish()
@@ -187,12 +177,10 @@ func TestStatusPanelIdleRedraws(t *testing.T) {
 	sysEvery = 300 * time.Millisecond
 	proc := fakeProc(t, true)
 	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 130, 30 }, Proc: proc})
-	r.send("\r")
-	r.wait("Last result")
 	r.wait("load 1/5/15 min")
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	go func() { // PSI avg10 moves every few milliseconds
+	go func() { // the load average moves every few milliseconds
 		defer close(done)
 		for i := 0; ; i++ {
 			select {
@@ -200,7 +188,7 @@ func TestStatusPanelIdleRedraws(t *testing.T) {
 				return
 			case <-time.After(5 * time.Millisecond):
 			}
-			os.WriteFile(filepath.Join(proc, "pressure", "cpu"), []byte(fmt.Sprintf("some avg10=%d.00 avg60=0.50 avg300=0.10 total=1\n", i%90)), 0o600)
+			os.WriteFile(filepath.Join(proc, "loadavg"), []byte(fmt.Sprintf("%d.00 0.40 0.31 1/234 5678\n", i%90)), 0o600)
 		}
 	}()
 	n0 := strings.Count(r.out.String(), "\x1b[H")
@@ -222,13 +210,11 @@ func TestStatusPanelIdleRedraws(t *testing.T) {
 func TestStatusPanelASCII(t *testing.T) {
 	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t, true),
 		Getenv: env("TERM", "linux", "LANG", "C")})
-	r.send("\r")
-	r.wait("Last result")
 	r.wait("load 1/5/15 min")
 	f := r.frame()
 	rs := checkSize(t, f, 130, 30)
-	tw, _ := panelSplit(130, 128)
-	if col(rs[5], 1+tw) != "|" {
+	lw, _ := splitW(130)
+	if col(rs[5], lw) != "|" {
 		t.Fatalf("%q", rs[5])
 	}
 	lacks(t, f, "│", "╭", "·")
@@ -236,49 +222,11 @@ func TestStatusPanelASCII(t *testing.T) {
 	r.finish()
 }
 
-func TestStatusNoPanelWithoutState(t *testing.T) {
-	for name, cfg := range map[string]string{
-		"no state": newCfg(t, "STATE_FILE="+filepath.Join(t.TempDir(), "none.json")+"\n"),
-		"invalid":  newCfg(t, "INTERVAL=banana\n"),
-	} {
-		r := start(t, &App{Path: cfg, Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t, true)})
-		r.send("\r")
-		r.wait("Status")
-		time.Sleep(100 * time.Millisecond)
-		f := r.frame()
-		lacks(t, f, "load 1/5/15", "right now")
-		if n := strings.Count(rows(f)[5], "│"); n != 2 {
-			t.Fatalf("%s: separator drawn:\n%s", name, f)
-		}
-		r.send("\x03")
-		r.finish()
-	}
-}
-
-func TestStatusNoPanelBelow120(t *testing.T) {
-	for _, sz := range [][2]int{{80, 24}, {119, 30}} {
-		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return sz[0], sz[1] }, Proc: fakeProc(t, true)})
-		r.send("\r")
-		r.wait("Services")
-		f := r.frame()
-		rs := checkSize(t, f, sz[0], sz[1])
-		lacks(t, f, "load 1/5/15", "waited", "Type      cpu")
-		if n := strings.Count(rs[5], "│"); n != 2 {
-			t.Fatalf("%v: %d bars in %q", sz, n, rs[5])
-		}
-		r.send("?")
-		r.wait("[ Close ]")
-		lacks(t, r.frame(), "120+ columns")
-		r.send("\x03")
-		r.finish()
-	}
-}
-
 func TestReadSysThrottled(t *testing.T) {
 	proc := fakeProc(t, true)
 	m := &model{a: &App{Proc: proc}}
 	t0 := time.Now()
-	if s := m.readSys(t0); s.load[0] != "0.52" || s.psi[2][0] != "4.00%" || s.up != 273600500*time.Millisecond {
+	if s := m.readSys(t0); s.load[0] != "0.52" || s.up != 273600500*time.Millisecond {
 		t.Fatalf("%+v", *s)
 	}
 	os.WriteFile(filepath.Join(proc, "loadavg"), []byte("9.99 9.99 9.99 1/1 1\n"), 0o600)
@@ -293,9 +241,6 @@ func TestReadSysThrottled(t *testing.T) {
 	if s := m.readSys(t0.Add(3 * sysEvery)); s.load != [3]string{"1.00", "2.00", "3.00"} || len(m.sysBuf) != 1024 {
 		t.Fatalf("%+v", s.load)
 	}
-	if _, e := parsePSI([]byte("full avg10=1\n")); e == "" {
-		t.Fatal("no some line accepted")
-	}
 	for d, want := range map[time.Duration]string{12 * time.Minute: "12 min", 5*time.Hour + 12*time.Minute: "5 h 12 min", 71 * time.Hour: "2 d 23 h"} {
 		if got := upText2(d); got != want {
 			t.Errorf("upText2(%v) = %q, want %q", d, got, want)
@@ -303,46 +248,32 @@ func TestReadSysThrottled(t *testing.T) {
 	}
 }
 
-// little-wd's own cost sits in the menu footer only, not in the panel's machine block.
-func TestFootprintInFooterNotPanel(t *testing.T) {
+func TestFootprintInSettingsNotPanelOrMenu(t *testing.T) {
 	r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t, true)})
-	r.wait("little-wd: 7 MB RAM")
-	has(t, rows(r.frame())[24], "little-wd: 7 MB RAM · ", "6.0 disk writes/h")
-	r.send("\r")
 	r.wait("Type      cpu")
 	f := r.frame()
-	has(t, f, "up since boot")
+	has(t, f, "uptime")
 	lacks(t, f, "little-wd       ", "7 MB RAM", "writes/h")
+	r.send("m")
+	r.wait("Notifications")
+	lacks(t, r.frame(), "7 MB RAM") // not in the menu either: Settings has it
+	r.send("jj\r")
+	r.wait("little-wd: 7 MB RAM")
+	has(t, r.frame(), "little-wd: 7 MB RAM · ", "6.0 disk writes/h")
 	r.send("\x03")
 	r.finish()
 }
 
-// A wide terminal is used in full: the frame and the head bar span every column.
 func TestFullWidth(t *testing.T) {
-	for _, s := range []string{"", "\r"} { // menu, Status
-		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 200, 40 }, Proc: fakeProc(t, true)})
-		r.send(s)
-		r.wait("right now")
-		rs := checkSize(t, r.frame(), 200, 40)
-		if col(rs[1], 0) != "╭" || col(rs[1], 199) != "╮" || col(rs[35], 0) != "╰" || col(rs[35], 199) != "╯" {
-			t.Fatalf("frame not at 0..199:\n%s", r.frame())
-		}
-		if !strings.HasPrefix(rs[0], " little-wd") || !strings.HasSuffix(rs[0], "1 FAIL  ") {
-			t.Fatalf("head bar not over the full width: %q", rs[0])
-		}
-		r.send("\x03")
-		r.finish()
+	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 200, 40 }, Proc: fakeProc(t, true)})
+	r.wait("right now")
+	rs := checkSize(t, r.frame(), 200, 40)
+	lw, _ := splitW(200)
+	if col(rs[1], lw) != "│" || col(rs[36], lw) != "│" || !strings.HasPrefix(rs[0], " little-wd") || !strings.HasSuffix(rs[0], "1 FAIL  ") {
+		t.Fatalf("list and pane do not span the terminal:\n%s", r.frame())
 	}
-}
-
-// The name column grows with the width up to nameMax, and not beyond it.
-func TestNameWidthCap(t *testing.T) {
-	long := func(yield func(string)) { yield(strings.Repeat("n", 100)) }
-	for _, c := range []struct{ iw, want int }{{78, 26}, {157, 52}, {158, 52}, {238, 52}} {
-		if got := nameWidth(&frame{iw: c.iw}, long); got != c.want {
-			t.Errorf("iw %d: name column %d, want %d", c.iw, got, c.want)
-		}
-	}
+	r.send("\x03")
+	r.finish()
 }
 
 // Checked never passes a saved result off as the latest check: the daemon saves an unchanged one

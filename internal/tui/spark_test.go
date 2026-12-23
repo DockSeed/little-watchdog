@@ -100,12 +100,11 @@ func TestSparkUnits(t *testing.T) {
 
 func TestStatusPanelCurves(t *testing.T) {
 	r := start(t, &App{Path: histFixture(t), Size: func() (int, int) { return 130, 40 }, Proc: fakeProc(t, true)})
-	r.send("\r")
-	r.wait("Last result")
-	r.wait("Last 24 h, peak per")
+	r.wait("Last 24 h, one bar = ")
 	f := r.frame()
 	rs := checkSize(t, f, 130, 40)
-	has(t, f, "  CPU    ▂", "  RAM    ▅", "  disk   ▂", "  temp   ▄", "  waited ▅", "peak 77%", "peak 52%", "peak 23%", "peak 59 C", "peak 5.0%")
+	has(t, f, "  CPU    ▂", "  RAM    ▅", "  disk   ▂", "  temp   ▄", "peak 77%", "peak 52%", "peak 23%", "peak 59 C")
+	lacks(t, f, "waited")
 	has(t, f, "24 h      ▂") // the cursor is on cpu: its host curve
 	r.send("jjjjj")
 	r.wait("Up 24 h")
@@ -131,31 +130,20 @@ func TestStatusPanelCurvesSizes(t *testing.T) {
 	for _, c := range []struct {
 		w, h   int
 		curves bool
-	}{{120, 40, true}, {120, 32, true}, {160, 40, true}, {120, 24, false}, {130, 22, false}} {
+	}{{120, 40, true}, {120, 32, true}, {160, 40, true}, {120, 24, true}, {130, 18, false}} {
 		r := start(t, &App{Path: histFixture(t), Size: func() (int, int) { return c.w, c.h }, Proc: fakeProc(t, true)})
-		r.send("\r")
-		r.wait("Last result")
 		r.wait("load 1/5/15 min")
 		f := r.frame()
 		checkSize(t, f, c.w, c.h)
 		if strings.Contains(f, "Last 24 h") != c.curves {
 			t.Fatalf("%dx%d: curves %v\n%s", c.w, c.h, c.curves, f)
 		}
-		if !c.curves && c.h == 24 { // the old layout is all there
-			has(t, f, "right now", "waited", "  disk ", "up since boot")
+		if !c.curves { // the plain layout is all there
+			has(t, f, "right now", "  disk ", "uptime")
 		}
 		r.send("\x03")
 		r.finish()
 	}
-}
-
-func TestMenuPanelCurves(t *testing.T) {
-	r := start(t, &App{Path: histFixture(t), Size: func() (int, int) { return 130, 40 }, Proc: fakeProc(t, true)})
-	r.wait("Needs a look")
-	r.wait("Last 24 h, peak per")
-	has(t, r.frame(), "  waited ▅", "peak 59 C")
-	r.send("\x03")
-	r.finish()
 }
 
 // A state file from before the history, or one with a broken history, shows the old panel.
@@ -170,7 +158,6 @@ func TestPanelWithoutHistory(t *testing.T) {
 	b := strings.Replace(read(t, sf), `"step":600`, `"step":5`, 1)
 	os.WriteFile(sf, []byte(b), 0o600)
 	r := start(t, &App{Path: cfg, Size: func() (int, int) { return 130, 40 }, Proc: fakeProc(t, true)})
-	r.send("\r")
 	r.wait("load 1/5/15 min")
 	lacks(t, r.frame(), "Last 24 h", "peak")
 	r.send("\x03")
@@ -180,7 +167,6 @@ func TestPanelWithoutHistory(t *testing.T) {
 // Enter on a check shows its curves at 80x24 too.
 func TestDetailsCurves80(t *testing.T) {
 	r := start(t, &App{Path: histFixture(t), Size: sized, Proc: fakeProc(t, true)})
-	r.send("\r")
 	r.wait("Services")
 	r.send("\r") // cursor on cpu
 	r.wait("Type      cpu")
@@ -197,7 +183,7 @@ func TestDetailsCurves80(t *testing.T) {
 	r.send("\x1b")
 	r.wait("Services")
 	r.send("j\r") // photos: failing, the curve shows the red cells
-	r.wait("Telegram  sent at")
+	r.wait("Telegram  last message")
 	f = r.frame()
 	checkSize(t, f, 80, 24)
 	has(t, f, "Up 24 h   ", "91.6%")

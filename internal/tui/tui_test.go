@@ -725,6 +725,7 @@ func TestAddEachKind(t *testing.T) {
 	defer web.Close()
 	addr, port := listener(t)
 	_, p2 := listener(t)
+	ping := checks.NewPing("lo", "", "127.0.0.1", 3*time.Second).Run(context.Background())
 	for _, c := range []struct {
 		name string
 		kind int
@@ -738,6 +739,10 @@ func TestAddEachKind(t *testing.T) {
 		{"tcp shorthand", kTCP, addr + "\r\r\r", []string{"TCP_127_0_0_1_" + port + "=" + addr + " name=\"" + addr + "\""}},
 		{"http contains", kHTTP, web.URL + "\rShop\r\x1b[C\rhello\r", []string{"HTTP_SHOP=" + web.URL + ` name="Shop" mode=strict contains="hello"`}},
 	} {
+		if strings.Contains(c.name, "ping") && ping.Detail == checks.PingNotAllowed {
+			t.Logf("%s: left out, ping is not allowed here", c.name)
+			continue
+		}
 		p := aliveCfg(t, "")
 		r := start(t, &App{Path: p, Size: sized})
 		openAdd(r, c.kind)

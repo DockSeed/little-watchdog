@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -181,8 +182,9 @@ func (m *model) drawChrome(fr *frame, crumb, hint string, keys []kv, now time.Ti
 	cv, g := fr.cv, fr.th.g
 	cv.fill(0, 0, fr.w, 1, sHeadInfo)
 	left := cv.text(1, 0, "little-wd", sHead)
+	end := left // where the path ends; the host name never covers it
 	if crumb != "" {
-		cv.text(left, 0, "  "+g.arrow+" "+crumb, sHeadInfo)
+		end = cv.text(left, 0, "  "+g.arrow+" "+crumb, sHeadInfo)
 	}
 	var right string
 	chip, chipSt := "", sBg
@@ -220,13 +222,6 @@ func (m *model) drawChrome(fr *frame, crumb, hint string, keys []kv, now time.Ti
 		chip, chipSt = "all OK", sOK
 	}
 	// the health chip sits at the right edge on a dark cell; host and plain text left of it
-	if m.host != "" {
-		if right != "" {
-			right = m.host + " " + g.bar + " " + right
-		} else {
-			right = m.host
-		}
-	}
 	if chip != "" {
 		chip = " " + chip + " "
 	}
@@ -237,6 +232,7 @@ func (m *model) drawChrome(fr *frame, crumb, hint string, keys []kv, now time.Ti
 			cv.text(x, 0, chip, chipSt)
 			x--
 		}
+		right = withHost(m.host, right, " "+g.bar+" ", x-end-2)
 		if w := x - left - 3; w > 0 && right != "" {
 			right = fit(right, w)
 			cv.text(x-len([]rune(right)), 0, right, sHeadInfo)
@@ -259,6 +255,20 @@ func (m *model) drawChrome(fr *frame, crumb, hint string, keys []kv, now time.Ti
 		x = cv.text(x, y, k.key, sKey)
 		x = cv.text(x, y, " "+k.word+"  ", sKeys)
 	}
+}
+
+// withHost puts the host name in front of the note of the header, in space cells. Where both do
+// not fit the name is cut, and left out when hardly anything of it would remain.
+func withHost(host, note, sep string, space int) string {
+	if note != "" {
+		note = sep + note
+	}
+	const minHost = 4 // shorter than this it names nothing
+	room := space - len([]rune(note))
+	if host == "" || room < min(minHost, len([]rune(host))) {
+		return strings.TrimPrefix(note, sep)
+	}
+	return fit(host, room) + note
 }
 
 // row draws one line of this area; the whole width gets style st (the cursor bar when focused).

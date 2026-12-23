@@ -356,3 +356,24 @@ func TestTinyTerminalsDoNotPanic(t *testing.T) {
 		}
 	}
 }
+
+// A long host name gives way to the path in the header, never the other way round.
+func TestHeaderHostGivesWay(t *testing.T) {
+	for _, c := range []struct {
+		host, note string
+		space      int
+		want       string
+	}{
+		{"nas", "no results yet", 40, "nas | no results yet"},
+		{"runnervmdxvd2", "no results yet", 24, "runner~ | no results yet"},
+		{"runnervmdxvd2", "no results yet", 18, "no results yet"},
+		{"runnervmdxvd2", "", 8, "runnerv~"},
+		{"runnervmdxvd2", "", 3, ""},
+		{"pi", "", 2, "pi"},
+		{"", "read-only", 40, "read-only"},
+	} {
+		if got := withHost(c.host, c.note, " | ", c.space); got != c.want {
+			t.Errorf("%q, %q in %d: %q, want %q", c.host, c.note, c.space, got, c.want)
+		}
+	}
+}

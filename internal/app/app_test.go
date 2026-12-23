@@ -341,6 +341,7 @@ func TestTelegramNoteAndHalfSetup(t *testing.T) {
 	var buf bytes.Buffer
 	a, _ := newApp(t, "http://127.0.0.1:1", "", &buf)
 	a.Cfg.Token, a.Cfg.ChatID = "", 0
+	buf.Reset() // a machine without a temperature sensor has logged that
 	a.telegramNote(a.Cfg)
 	if got := buf.String(); strings.Contains(got, "warning") || strings.Count(got, "\n") != 1 || !strings.HasSuffix(got, " Telegram is off: alarms and all-clears are written to this log. To get them on your phone: little-wd, m, Telegram.\n") {
 		t.Fatalf("%q", got)

@@ -94,6 +94,7 @@
 
 ### Fixed
 
+- A long host name no longer covers the path in the header: the name is cut, or left out.
 - While the CPU check collects its average after a start or a changed CPU setting, `little-wd`
   shows "collecting, verdict at about 09:05" instead of the stored first or partial value, which
   is up to 10 minutes old. The state file is not written for it: a start costs no more disk

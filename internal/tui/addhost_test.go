@@ -38,7 +38,7 @@ func openAdd(r *rig, k int) {
 	r.send("a")
 	r.wait("What do you want to watch?")
 	r.send(strings.Repeat("j", k) + "\r")
-	r.wait([]string{"Alive  ", "Ports", "Page must contain", "Address"}[k])
+	r.wait([]string{"Up check  ", "Ports", "Page must contain", "Address"}[k])
 }
 
 // listener is a TCP port that accepts, as "host:port" and as the port alone.
@@ -90,7 +90,7 @@ func TestAddWithoutAHostOpensTheList(t *testing.T) {
 	r.wait("cpu: OK")
 	r.send("a") // cpu has no address
 	r.wait("What do you want to watch?")
-	has(t, r.frame(), "Host", "TCP port", "HTTP(S)", "Ping", "one address: Ping or an alive port, and TCP ports")
+	has(t, r.frame(), "Host", "TCP port", "HTTP(S)", "Ping", "one address: is it up (Ping or a port), and which TCP ports to watch")
 	r.send("\x1b") // Esc leads back to the list
 	r.wait("Enter details")
 	r.send("\x03")

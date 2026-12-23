@@ -15,7 +15,7 @@ func TestWelcomeOnFirstStartOnly(t *testing.T) {
 	r.wait("Welcome to")
 	f := r.frame()
 	rs := check80(t, f)
-	has(t, f, "Little Watchdog", "Press Enter to add your first check.", "Enter add a check", "Esc close", "little-wd  › Welcome", "⣀")
+	has(t, f, "Little Watchdog", "Press Enter to add your first check.", "Enter add a check", "Esc skip", "little-wd  › Welcome", "⣀")
 	has(t, rs[0], "little-wd")
 	lacks(t, f, "Bot token", "Address")
 	r.send("\x03")
@@ -53,8 +53,12 @@ func TestWelcomeLeadsToAddCheck(t *testing.T) { // Enter: add the first check, t
 	if got := read(t, p); !strings.Contains(got, "TCP_") {
 		t.Fatalf("nothing saved:\n%s", got)
 	}
-	// the one question: equal choices, the cursor on "show here only"
+	// the save message stands alone: the Enter that acknowledges it decides nothing
+	lacks(t, r.frame(), "Set up Telegram", "show here only")
+	r.send("\r")
+	// the one question, a screen of its own: equal choices, the cursor on "show here only"
 	r.wait("Set up Telegram")
+	lacks(t, r.frame(), "Saved.")
 	has(t, flat(r.frame()), "Status › Notifications", "(•) No, show here only", "Telegram can be added later")
 	r.send("\r")
 	r.wait("Last result")
@@ -87,6 +91,8 @@ func TestWelcomeLeadsToAddCheck(t *testing.T) { // Enter: add the first check, t
 	r.wait("Ports")
 	r.send(addr + "\r\r\r")
 	r.wait("Save adds it.")
+	r.send("\r")
+	r.wait("Saved.")
 	r.send("\r")
 	r.wait("Set up Telegram")
 	r.send("\x1b[A\r") // up to Set up Telegram

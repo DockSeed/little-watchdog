@@ -217,8 +217,19 @@ func (m *model) drawForm(fr *frame) (string, []kv) {
 	}
 	rows = append(rows, line("", sDlg))
 	rows = append(rows, fr.buttons(f.btns, focus, w)...)
+	if f.foot != "" {
+		rows = append(rows, line("", sDlg))
+		rows = append(rows, wrapRows(f.foot, w, sDdim)...)
+	}
 	fr.lines(rows)
-	keys := []kv{{fr.th.g.updown + " Tab", "move"}, {"Enter", "next"}, {"Esc", "back"}}
+	enter := "next" // Enter on the last field runs the first button; on a button it presses it
+	switch {
+	case class == 1:
+		enter = "choose"
+	case f.lastField(fi) && len(f.btns) > 0:
+		enter = strings.ToLower(f.btns[0])
+	}
+	keys := []kv{{fr.th.g.updown + " Tab", "move"}, {"Enter", enter}, {"Esc", "back"}}
 	if f.secret {
 		keys = append(keys, kv{"Ctrl-R", "show/hide"})
 	}

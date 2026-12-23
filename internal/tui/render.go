@@ -23,6 +23,8 @@ type snapshot struct {
 	esErr    string
 	ok, bad  int
 	failed   []string
+	wait     int      // checks the list shows as "checking" (no verdict, or failing below FAIL_AFTER)
+	good     int      // checks the list shows as OK
 	shaky    []string // failing, but not reported yet (below FAIL_AFTER)
 	odd      []string // OK, but not as the address promised (shown yellow)
 	lastMsg  time.Time
@@ -137,6 +139,18 @@ func (m *model) refresh() {
 	}
 	m.readFine(&s)
 	s.rows, s.ents, s.sel = buildRows(s.es, s.cfg)
+	s.wait, s.good = 0, 0
+	for _, e := range s.ents { // the words the list shows, so the header cannot say more than the list
+		if isOff(e) {
+			continue
+		}
+		switch w, _ := m.markOf(e); w {
+		case wordChecking:
+			s.wait++
+		case wordOK:
+			s.good++
+		}
+	}
 	s.stale, s.age, s.pairing, s.linked, s.beat = false, 0, false, time.Time{}, time.Time{}
 	if s.cfg != nil {
 		s.pairing = config.PairingActive(m.file.Path, time.Now())
@@ -271,9 +285,34 @@ func (m *model) stateText(e state.Entry, now time.Time) string {
 		return s
 	case e.Reported == checks.UNKNOWN:
 		t, _ := state.ShownSince(e, m.started())
-		return fmt.Sprintf("%s since %s, no verdict yet: the first values are still being collected, or could not be read.", wordChecking, clock(t, now))
+		return fmt.Sprintf("%s since %s, %s", wordChecking, clock(t, now), m.noVerdict(e, now))
 	}
 	return m.sinceText(e, now)
+}
+
+// noVerdict says why a check has no verdict yet. The daemon marks a warm-up only in the
+// text of the value (CPU: "first value at 08:22", "1% (1m of 15m avg)"); anything else
+// without a verdict is a value that could not be read, and the value says why.
+func (m *model) noVerdict(e state.Entry, now time.Time) string {
+	warm := e.Type == "cpu" && (strings.HasPrefix(e.Value, "first value") || strings.HasSuffix(e.Value, " avg)"))
+	if !warm {
+		s := "no verdict: the value could not be read."
+		if e.Value != "" {
+			s += " (" + e.Value + ")"
+		}
+		return s
+	}
+	c := m.snap.cfg
+	if c == nil {
+		return "no verdict yet: the average is being collected."
+	}
+	s := "no verdict yet: the " + every(c.CPUWindow) + " average is being collected"
+	if st := m.started(); !st.IsZero() { // the first sample is taken when the service starts
+		if at := st.Add(c.CPUWindow); at.After(now) {
+			return s + "; the verdict comes at about " + at.Local().Format("15:04") + "."
+		}
+	}
+	return s + "; the verdict comes within a round."
 }
 
 // entryHint is the one sentence under the list on a narrow terminal, where the details are a

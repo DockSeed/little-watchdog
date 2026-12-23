@@ -325,6 +325,15 @@ func (m *model) drawList(fr *frame, now time.Time) string {
 			fr.put(y, sx, day(since, now), ts)
 		}
 	}
+	if len(m.snap.cfg.Checks) == 0 { // only the built-in checks: say how to start
+		y := len(rows) + 2
+		for _, l := range wrap("No check of yours yet. Press a to add a host, a web page or a port to watch.", max(w-colMark-1, 1)) {
+			if y <= room {
+				fr.put(y, colMark, l, sBg)
+			}
+			y++
+		}
+	}
 	// the list goes on above or below the window
 	if off > 0 {
 		fr.put(1, w-1, string([]rune(g.updown)[0]), sRowDim)

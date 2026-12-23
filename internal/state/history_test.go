@@ -41,7 +41,6 @@ func saveRead(t *testing.T, e *Engine, now time.Time) Snap {
 func TestHistBucketsAndMean(t *testing.T) {
 	e := NewEngine(2, 1)
 	c := fake{"a", "http"}
-	e.PSI = nil
 	e.Observe(c, took(10), t0)
 	e.Observe(c, took(30), t0.Add(time.Minute))
 	e.Observe(c, bad, t0.Add(2*time.Minute))
@@ -76,14 +75,9 @@ func TestHistHostMeanPeakAndMissing(t *testing.T) {
 	cpu := fake{"sys:cpu", "cpu"}
 	e.Observe(cpu, lvl(10), t0)
 	e.Observe(cpu, lvl(30), t0.Add(time.Minute))
-	e.PSI = func() (float64, bool) { return 2.5, true }
-	e.SamplePSI(t0)
 	s := saveRead(t, e, t0)
 	c := s.Hist.Host(HostCPU, t0)
 	if g := c[histBuckets-1]; !g.Has || g.Mean != 20 || g.Peak != 30 {
-		t.Fatalf("%+v", g)
-	}
-	if g := s.Hist.Host(HostPSI, t0)[histBuckets-1]; g.Mean != 2.5 || g.Peak != 2.5 {
 		t.Fatalf("%+v", g)
 	}
 	if s.Hist.Host(HostTemp, t0) != nil { // no sensor: no series, no zeros
@@ -91,24 +85,33 @@ func TestHistHostMeanPeakAndMissing(t *testing.T) {
 	}
 }
 
-func TestHistNoPSI(t *testing.T) {
+// A file from v0.6.x holds a "psi" host series: it loads, the series is dropped, the rest stays,
+// and the next write has no "psi" (v0.6.2 reads that: a missing series is just skipped).
+func TestHistOldPSISeriesIsDropped(t *testing.T) {
 	e := NewEngine(2, 1)
-	e.PSI = func() (float64, bool) { return 0, false }
-	e.SamplePSI(t0)
-	if e.hist.encode() != nil {
-		t.Fatal("PSI recorded without PSI")
+	e.Observe(fake{"sys:cpu", "cpu"}, lvl(20), t0)
+	p := filepath.Join(t.TempDir(), "s.json")
+	if err := e.save(p, t0); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := readPSI(t.TempDir()); ok {
-		t.Fatal("readPSI found files in an empty dir")
+	b, _ := os.ReadFile(p)
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	m["history"].(map[string]any)["host"].(map[string]any)["psi"] = "0A0K"
+	b, _ = json.Marshal(m)
+	os.WriteFile(p, b, 0o600)
+	e2 := NewEngine(2, 1)
+	if w := e2.Load(p, map[string]bool{}); w != "" {
+		t.Fatal(w)
 	}
-}
-
-func TestReadPSI(t *testing.T) {
-	d := t.TempDir()
-	os.WriteFile(filepath.Join(d, "cpu"), []byte("some avg10=1.25 avg60=0.50 avg300=0.10 total=1\nfull avg10=9.00 avg60=0 avg300=0 total=0\n"), 0o600)
-	os.WriteFile(filepath.Join(d, "io"), []byte("some avg10=4.00 avg60=2.00 avg300=1.00 total=9\n"), 0o600)
-	if v, ok := readPSI(d); !ok || v != 4 {
-		t.Fatal(v, ok)
+	if g := e2.hist.host[HostCPU]; len(g) != 1 || e2.hist.host["psi"] != nil {
+		t.Fatalf("cpu %v psi %v", g, e2.hist.host["psi"])
+	}
+	if err := e2.save(p, t0); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); strings.Contains(string(b), "psi") {
+		t.Fatal("psi written again")
 	}
 }
 
@@ -190,8 +193,6 @@ func TestHistSizeCap(t *testing.T) {
 			e.Observe(fake{"sys:" + n, n}, lvl(float64(b%100)), at)
 		}
 	}
-	e.PSI = func() (float64, bool) { return 1, true }
-	e.SamplePSI(t0.Add((histBuckets - 1) * histStep))
 	b, _ := json.Marshal(e.hist.encode())
 	t.Logf("20 checks, 24 h, host: %d bytes", len(b))
 	if len(b) > 16<<10 || len(b) < 10000 {

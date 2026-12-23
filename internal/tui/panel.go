@@ -87,7 +87,7 @@ func (m *model) hostBlock(r lrow, now time.Time, w int) (rs []prow) {
 		if unstable(e) && e.Detail != "" {
 			value = e.Detail
 		}
-		rs = append(rs, prow{{fmt.Sprintf("%-7s", mk), ms}, {fmt.Sprintf("%-*s", nw, fit(e.Name, nw-1)), sBg}, {fit(value, max(w-7-nw, 1)), sRowDim}})
+		rs = append(rs, prow{{fmt.Sprintf("%-9s", mk), ms}, {fmt.Sprintf("%-*s", nw, fit(e.Name, nw-1)), sBg}, {fit(value, max(w-9-nw, 1)), sRowDim}})
 	}
 	return rs
 }

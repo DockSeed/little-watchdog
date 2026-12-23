@@ -84,6 +84,10 @@ func TestTelegramMenuValue(t *testing.T) {
 	}
 }
 
+// sysOff switches the four machine checks off: the fixtures give no state for them, and a
+// check without a result shows "checking", which the header counts.
+const sysOff = "CPU_MAX_PCT=0\nMEM_MIN_AVAIL_PCT=0\nDISK_MIN_FREE_PCT=0\nTEMP_MAX_C=0\n"
+
 func TestHeaderHealth(t *testing.T) {
 	mk := func(rep string, tg string) *rig {
 		sf := writeState(t, ent{"tcp", "b", rep, "open", 0, time.Time{}, time.Time{}})
@@ -91,7 +95,7 @@ func TestHeaderHealth(t *testing.T) {
 			withTG(t, sf, tg)
 		}
 		state.Beat(sf, time.Now())
-		return start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"), Size: sized})
+		return start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"+sysOff+"TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"), Size: sized})
 	}
 	r := mk("OK", "")
 	r.wait("all OK")
@@ -170,7 +174,7 @@ func TestDeadmanMenuValueAndHeader(t *testing.T) {
 				os.WriteFile(sf, []byte(strings.TrimSuffix(string(b), "}")+`,"deadman":`+c.meta+"}"), 0o600)
 			}
 			state.Beat(sf, map[bool]time.Time{true: time.Now(), false: time.Now().Add(-time.Hour)}[c.beat])
-			cfg := "STATE_FILE=" + sf + "\nTCP_B=h:1\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"
+			cfg := "STATE_FILE=" + sf + "\nTCP_B=h:1\n" + sysOff + "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"
 			if c.url != "" {
 				cfg += "DEADMAN_URL=" + c.url + "\n"
 			}
@@ -194,10 +198,10 @@ func TestDeadmanMenuValueAndHeader(t *testing.T) {
 func TestTelegramOffIsQuietBrokenIsLoud(t *testing.T) {
 	sf := writeState(t, ent{"tcp", "b", "OK", "open", 0, time.Time{}, time.Time{}})
 	state.Beat(sf, time.Now())
-	quiet := []string{"Telegram", "not set up", "No alarms", "no alarms"}
+	quiet := []string{"Telegram", "not set up", "No alarms"} // not "no alarms": an off machine check says that about itself
 	for _, size := range [][2]int{{80, 24}, {120, 30}} {
 		w, h := size[0], size[1]
-		r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"), Size: func() (int, int) { return w, h }})
+		r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"+sysOff), Size: func() (int, int) { return w, h }})
 		r.wait("all OK")
 		if w == 80 {
 			r.send("\r") // the details of the check, as a view of their own
@@ -209,7 +213,7 @@ func TestTelegramOffIsQuietBrokenIsLoud(t *testing.T) {
 		r.send("\x03")
 		r.finish()
 	}
-	broken := "STATE_FILE=" + sf + "\nTCP_B=h:1\nTELEGRAM_TOKEN=1:a\n" // token, no chat: not paired
+	broken := "STATE_FILE=" + sf + "\nTCP_B=h:1\n" + sysOff + "TELEGRAM_TOKEN=1:a\n" // token, no chat: not paired
 	r := start(t, &App{Path: newCfg(t, broken), Size: func() (int, int) { return 120, 30 }})
 	r.wait("Telegram not paired")
 	has(t, flat(r.frame()), "Telegram: token set, chat not paired, so no messages are sent.") // the bar says it whatever the cursor is on
@@ -220,7 +224,7 @@ func TestTelegramOffIsQuietBrokenIsLoud(t *testing.T) {
 	r.send("\x03")
 	r.finish()
 	withTG(t, sf, `{"err":"timeout","err_since":"`+time.Now().UTC().Format(time.RFC3339)+`"}`)
-	r = start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"), Size: func() (int, int) { return 120, 30 }})
+	r = start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"+sysOff+"TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"), Size: func() (int, int) { return 120, 30 }})
 	r.wait("Telegram not reachable")
 	has(t, flat(r.frame()), "Telegram not reachable since")
 	r.send("jjjj")

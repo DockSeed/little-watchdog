@@ -30,7 +30,12 @@ from the start; `e` on one changes its limit or switches it off.
 
 A yellow `OK` answers, but not as the address promised: `port open, no
 website`. It sends no alarm. The counters ("1 of 3 tries failed", "1 of 2 good
-tries after a FAIL") are in the details, in a sentence.
+tries after a FAIL") are in the details, in a sentence. The CPU check needs its
+average (15 minutes by default) after every start of the service; until then it
+is `checking`, and the details say when the verdict comes.
+
+The header counts what the list shows: `all OK` only when every line is `OK`,
+otherwise for example `5 OK, 1 checking`; `FAIL` comes first (`2 FAIL`).
 
 | Key | Does |
 |---|---|
@@ -74,11 +79,11 @@ block.
 
 `a` asks what to watch: Host, TCP port, HTTP(S), Ping or This machine. Each has a short form
 with only the fields it needs; the name is always optional. A Host is one address
-with a choice of Ping, "alive via TCP port" (for a machine that blocks ping, with
-its port field) or "no alive check", and a list of TCP ports. `host:22,80,443` makes
+with **Up check**: Ping, TCP port (for a machine that blocks ping; one port that
+opens or refuses, with its **Up port** field) or none, and a list of TCP ports. `host:22,80,443` makes
 one TCP check per port, also in the TCP port form. HTTP(S) can require a 2xx status
-and a text on the page. This machine is one form for CPU, memory, disk and temperature
-(on or off) and the disks to watch, for example `/,/data`; it is not probed, the
+and a text on the page. "This machine: built-in checks" adds nothing; it is one form for CPU, memory, disk
+and temperature, which run from the start (on or off) and the disks to watch, for example `/,/data`; it is not probed, the
 limits stay with `e` on each check.
 
 Nothing is saved when you press Enter on the last field. The checks run once and
@@ -108,8 +113,8 @@ choose Remove. On a host line it asks "Remove all 3 checks of nas.lan?", lists
 them and removes them all. A removed check leaves the list at once.
 
 After the very first check of a fresh start (no config file yet) `little-wd`
-asks once about notifications: **Set up Telegram** or **No, show here only**.
-Both are fine. Nothing is stored for the second answer, the config file exists
+shows the save message and, after Enter, asks once about notifications:
+**Set up Telegram** or **No, show here only**. Both are fine. Nothing is stored for the second answer, the config file exists
 from then on and the question is not asked again; Telegram stays in the menu.
 
 ## Menu

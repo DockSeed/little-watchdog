@@ -41,7 +41,7 @@ func (m *model) render(out io.Writer) {
 	var keys []kv
 	if m.scr == scWelcome {
 		m.drawWelcome(fr)
-		keys = []kv{{"Enter", "add a check"}, {"Esc", "close"}}
+		keys = []kv{{"Enter", "add a check"}, {"Esc", "skip"}}
 	} else {
 		hint, keys = m.drawView(fr, now)
 	}
@@ -139,7 +139,7 @@ func (m *model) drawBusy(fr *frame) (string, []kv) {
 		return "", []kv{{"Tab", "next button"}, {"Enter", "choose"}, {"Esc", "cancel"}}
 	case m.help:
 		m.drawHelp(fr)
-		return "", []kv{{"Esc", "close"}}
+		return "", []kv{{"Esc", "back"}}
 	}
 	switch m.dk {
 	case dPick:
@@ -208,8 +208,11 @@ func (m *model) drawChrome(fr *frame, crumb, hint string, keys []kv, now time.Ti
 		}
 	case func() bool { d, ok := m.snap.dmMeta(); return ok && d.Err != "" }():
 		chip, chipSt = "Dead-man ping failing", sFail
-	case len(m.snap.shaky) > 0:
-		chip, chipSt = fmt.Sprintf("%d %s", len(m.snap.shaky), wordChecking), sWarn
+	case m.snap.wait > 0: // what the list shows: never "all OK" above a checking line
+		chip, chipSt = fmt.Sprintf("%d %s", m.snap.wait, wordChecking), sWarn
+		if m.snap.good > 0 {
+			chip = fmt.Sprintf("%d %s, %s", m.snap.good, wordOK, chip)
+		}
 	default:
 		chip, chipSt = "all OK", sOK
 	}

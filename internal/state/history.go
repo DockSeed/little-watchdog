@@ -26,10 +26,9 @@ const (
 	HostRAM  = "ram"
 	HostDisk = "disk"
 	HostTemp = "temp"
-	HostPSI  = "psi"
 )
 
-var hostNames = []string{HostCPU, HostRAM, HostDisk, HostTemp, HostPSI}
+var hostNames = []string{HostCPU, HostRAM, HostDisk, HostTemp}
 
 // History is the file form. Every series is a string of 4-character cells, the last one is
 // bucket End (unix seconds / Step), the ones before it the buckets before. Characters are
@@ -177,21 +176,6 @@ func (e *Engine) record(c checks.Check, r checks.Result, now time.Time) {
 			e.hist.addHost(name, r.Level, now)
 		}
 	}
-}
-
-// SamplePSI adds the pressure of this round: the worst "some avg10" of cpu, memory and io.
-// Nothing is recorded where the kernel has no PSI.
-func (e *Engine) SamplePSI(now time.Time) {
-	if e.PSI == nil {
-		return
-	}
-	v, ok := e.PSI()
-	if !ok {
-		return
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.hist.addHost(HostPSI, v, now)
 }
 
 const b64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"

@@ -49,16 +49,16 @@ type pickItem struct {
 }
 
 var pickItems = []pickItem{
-	{"Host", "one address: Ping or an alive port, and TCP ports", mHost},
+	{"Host", "one address: is it up (Ping or a port), and which TCP ports to watch", mHost},
 	{"TCP port", "a host and one or more ports", mTCP},
 	{"HTTP(S)", "a web address", mHTTP},
 	{"Ping", "is the address reachable", mPing},
-	{"This machine", "CPU, memory, disk and temperature of this computer; on from the start", mMachine},
+	{"This machine: built-in checks", "CPU, memory, disk, temperature. Already on; here you switch them off or choose disks.", mMachine},
 }
 
 // Choices of the masks; the first one is the default.
 var (
-	aliveOpts  = []string{"Ping", "alive via TCP port", "no alive check"}
+	aliveOpts  = []string{"Ping", "TCP port", "none"}
 	statusOpts = []string{"any answer counts", "status must be 2xx"}
 	oldRule    = "200-399, no redirect" // a line from before mode= existed: kept as it is
 )
@@ -75,13 +75,13 @@ func defOf(k maskKind) maskDef {
 	switch k {
 	case mHost:
 		return maskDef{name: "Host", nameAt: 1,
-			labels: []string{"Address", "Name", "Alive", "Alive port", "TCP ports"},
+			labels: []string{"Address", "Name", "Up check", "Up port", "TCP ports"},
 			opts:   [][]string{nil, nil, aliveOpts, nil, nil},
 			hints: []string{
 				"One IP address or host name, for example 192.168.1.10 or nas.lan. No port here.",
 				nameHint,
-				"Ping, or for a host that blocks ping: alive if a TCP port answers or refuses. Left/Right or Space chooses.",
-				"Only for alive via TCP port: one port that is open or closed while the host is up, for example 22.",
+				"How to tell the host is up: Ping, a TCP port for a host that blocks ping (open or refused both count), or none. Left/Right or Space chooses.",
+				"The one port to try, for example 22. It counts as up when it opens or refuses.",
 				"Optional. Ports that must accept a connection, with commas: 22,80,443. One check per port.",
 			}}
 	case mTCP:
@@ -103,11 +103,11 @@ func defOf(k maskKind) maskDef {
 				"Optional text the page must have, for example \"status\":\"ok\". Empty: the text is not checked.",
 			}}
 	case mAlive:
-		return maskDef{name: "Alive via TCP port", nameAt: 2,
+		return maskDef{name: "Host up via TCP port", nameAt: 2,
 			labels: []string{"Address", "Port", "Name"},
 			hints: []string{
 				"A host name or IP address.",
-				"One port that is open or closed while the host is up. Refused counts as alive.",
+				"The one port to try, for example 22. It counts as up when it opens or refuses.",
 				nameHint,
 			}}
 	}
@@ -173,7 +173,7 @@ func (m *model) openMask(k maskKind) *form {
 	f := m.newForm(d.name, kindSpec{labels: d.labels, hints: d.hints, opts: d.opts}, nil, m.maskProbe)
 	m.flow = "Add check"
 	f.act = m.maskAct
-	if k == mHost { // the port belongs to "alive via TCP port" only
+	if k == mHost { // the port belongs to Up check: TCP port only
 		f.skip = func(i int) bool { return i == 3 && f.vals[2] != aliveOpts[1] }
 	}
 	f.mk = &mask{kind: k}
@@ -349,7 +349,7 @@ func (m *model) maskPlan(f *form) (*plan, error) {
 		if err != nil {
 			return nil, at(1, err)
 		}
-		h, herr := bareHost(v(0), "TCP ports")
+		h, herr := bareHost(v(0), "the port goes in the Port field")
 		if herr != nil {
 			return nil, at(0, herr)
 		}
@@ -371,7 +371,7 @@ func (m *model) maskPlan(f *form) (*plan, error) {
 			ws = []config.Watch{w}
 		}
 	case mPing:
-		h, herr := bareHost(v(0), "TCP port")
+		h, herr := bareHost(v(0), "for a port, Esc and choose TCP port")
 		if herr != nil {
 			return nil, at(0, herr)
 		}
@@ -390,7 +390,7 @@ func (m *model) maskPlan(f *form) (*plan, error) {
 	return m.planOf(f, ws, v(d.nameAt))
 }
 
-// bareHost is a host or IP address with nothing else; other (the mask to use) is named if a port or path was typed.
+// bareHost is a host or IP address with nothing else; other says where a port belongs, if one was typed.
 func bareHost(s, other string) (string, error) {
 	switch {
 	case s == "":
@@ -399,7 +399,7 @@ func bareHost(s, other string) (string, error) {
 		return "", errors.New("a web address goes under HTTP(S)")
 	}
 	if _, _, err := net.SplitHostPort(s); err == nil {
-		return "", errors.New("no port here, use " + other)
+		return "", errors.New("no port in the address: " + other)
 	}
 	return strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"), nil
 }
@@ -450,9 +450,9 @@ func wrapAt(i int, err error) error {
 	return &maskErr{i, err}
 }
 
-// hostWatches reads the Host mask: Alive (ping, a port, nothing) and the TCP ports.
+// hostWatches reads the Host mask: Up check (ping, a port, none) and the TCP ports.
 func hostWatches(f *form, v func(int) string) ([]config.Watch, error) {
-	h, err := bareHost(v(0), "TCP ports")
+	h, err := bareHost(v(0), "ports go in the TCP ports field")
 	if err != nil {
 		return nil, &maskErr{0, err}
 	}
@@ -494,7 +494,7 @@ func hostWatches(f *form, v func(int) string) ([]config.Watch, error) {
 		ws = append(ws, tw...)
 	}
 	if len(ws) == 0 {
-		return nil, &maskErr{2, errors.New("choose Ping or alive via TCP port, or type TCP ports")}
+		return nil, &maskErr{2, errors.New("set Up check to Ping or TCP port, or type TCP ports")}
 	}
 	return ws, nil
 }
@@ -615,7 +615,11 @@ func (m *model) maskResult(f *form, rs []checks.Result) {
 	for i, it := range pl.items {
 		r := rs[i]
 		if r.Status == checks.OK {
-			k.lines = append(k.lines, m.th.g.good+" "+it.name+": "+r.Value)
+			v := r.Value
+			if it.w.Contains != "" { // the check passed, so the text is on the page: say so
+				v += fmt.Sprintf(", page contains %q", it.w.Contains)
+			}
+			k.lines = append(k.lines, m.th.g.good+" "+it.name+": "+v)
 			k.bad = append(k.bad, false)
 			continue
 		}

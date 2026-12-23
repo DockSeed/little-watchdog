@@ -103,7 +103,7 @@ func TestHelpFitsALowTerminal(t *testing.T) {
 	r.send("?")
 	r.wait("never quits")
 	rs := checkSize(t, r.frame(), 80, 16)
-	has(t, rs[15], "Esc close")                   // the keys line is not drawn over
+	has(t, rs[15], "Esc back")                    // the keys line is not drawn over
 	lacks(t, r.frame(), "Since: when that state") // a low terminal gets the keys only
 	r.send("\x03")
 	r.finish()

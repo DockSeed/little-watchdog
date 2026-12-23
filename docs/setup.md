@@ -53,7 +53,7 @@ Run `little-wd`. On the first start it greets you:
 ![Welcome screen: a sitting dog and "Welcome to Little Watchdog"](images/welcome.png)
 
 Press Enter to add your first check (Esc shows the empty list; `a` adds a check from
-there). Choose what to watch: Host, TCP port, HTTP(S), Ping or This machine. Each form
+there). Choose what to watch: Host, TCP port, HTTP(S), Ping or "This machine: built-in checks" (which adds nothing, it only switches the built-in ones). Each form
 asks only what it needs. The CPU, memory, disk and temperature of this machine are
 watched from the start (the group **This machine**); `e` on one of them changes its limit. The name is optional: any text, shown in the list and in Telegram.
 
@@ -62,7 +62,7 @@ watched from the start (the group **This machine**); `e` on one of them changes 
 | You choose | You type | OK when |
 |---|---|---|
 | Host | `nas.lan`, Ping and/or TCP ports `22,80,443` | it answers ping; each port opens |
-| Host, alive via TCP port | `nas.lan` and one port | the port opens or refuses (for machines that block ping) |
+| Host, Up check: TCP port | `nas.lan` and one port | the port opens or refuses (for machines that block ping) |
 | TCP port | `192.168.1.10` and `22,80,443`, or `192.168.1.10:22,80,443` | each connection opens |
 | HTTP(S) | `https://example.org` | any answer below 500, after redirects ("any answer counts"); a port that answers but is no website counts too (shown in yellow) |
 | HTTP(S), status must be 2xx | `https://example.org/health` | 200 to 299, after redirects; optionally the page must contain a text |
@@ -78,7 +78,7 @@ Some machines (Windows) do not answer ping. Give a port then, for example
 `192.168.1.20:3389`.
 
 After the first check `little-wd` asks once how you want to be told: **Set up
-Telegram** (next section) or **No, show here only**. Without Telegram a failing check
+Telegram** (next section) or **No, show here only**, on a screen of its own after the save message. Without Telegram a failing check
 shows in the list and goes to the service log (`journalctl -u little-watchdog`). That
 is a complete way to run; Telegram can be added later under `m`.
 

@@ -13,8 +13,8 @@
   the journal", nothing in the header, the list, the details or the bottom line. A Telegram that
   is set up and does not work is still shown: "Telegram not reachable", "Telegram not paired" or
   "Telegram token missing" in the header, and a Telegram line in the details.
-- After the first check of a fresh start, `little-wd` asks once: Set up Telegram, or No, show
-  here only. Nothing is stored for the second answer; the config file exists from then on.
+- After the first check of a fresh start, `little-wd` shows the save message, and after Enter
+  asks once on a screen of its own: Set up Telegram, or No, show here only. Nothing is stored for the second answer; the config file exists from then on.
 - The welcome screen no longer names Telegram. It says in two sentences what the program does.
 - The State column has three words: `OK`, `FAIL` and `checking` (no result yet, or the last try
   failed and `FAIL` is not shown yet). The counters ("1 of 3 tries", "1 of 2 good tries") and the
@@ -27,6 +27,16 @@
 - Settings: Check every, Alarm after and All-clear after first; Timeout per check and State in RAM
   under Advanced. A Check every above the CPU window says what is allowed ("at most 15m"). What the
   service costs (RAM, CPU, disk writes) moved from the menu to a dim line in Settings.
+- The header counts what the list shows: `all OK` only when every line is `OK`, else for example
+  `5 OK, 1 checking`. The CPU check says in the details that its 15 minute average is being
+  collected and when the verdict comes (about); "could not be read" is left to a value that
+  really could not be read. The limit of a machine check reads "above 90% (15m average)", not
+  "Alarm alarm above ...".
+- The Host form says "Up check" (Ping, TCP port or none) and "Up port" instead of "Alive"; the
+  Add check kind This machine is named "This machine: built-in checks" and says it adds nothing.
+  Results of a web check with a text say "page contains ...". The Settings cost line moved under
+  the buttons. A fresh list says how to add the first check. Esc says "back" wherever it returns
+  to the previous view, and Enter on the last field of a form names what it does.
 - The pane no longer shows the kernel pressure values ("waited" table and curve). The 24 h curves
   are headed "one bar = 40 min, highest value".
 - The result of Add check says the important note first and in shorter sentences; the Telegram and

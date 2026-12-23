@@ -355,24 +355,24 @@ func TestAdd80(t *testing.T) { // add check: the list, then the short mask of on
 	rs := check80(t, f)
 	has(t, rs[0], "little-wd  › Status › Add check")
 	has(t, f, "(•) Host", "( ) TCP port", "( ) HTTP(S)", "( ) Ping", "a web address", "is the address reachable",
-		"one address: Ping or an alive port, and TCP ports")
+		"one address: is it up (Ping or a port), and which TCP ports to watch")
 	lacks(t, f, "tick")
 	r.send("\r") // Host
-	r.wait("Alive  ")
+	r.wait("Up check  ")
 	f = r.frame()
 	check80(t, f)
-	has(t, f, "Address", "Name", "(•) Ping", "( ) alive via TCP port", "( ) no alive check", "TCP ports", "[ Check ]  [ Cancel ]",
+	has(t, f, "Address", "Name", "(•) Ping", "( ) TCP port", "( ) none", "TCP ports", "[ Check ]  [ Cancel ]",
 		"One IP address or host name")
-	lacks(t, f, "Kind", "URL", "Saved at once", "Alive port", "nothing ")
+	lacks(t, f, "Kind", "URL", "Saved at once", "Up port", "nothing ")
 	if strings.Index(f, "Address") > strings.Index(f, "Name ") {
 		t.Fatal("Name above Address")
 	}
 	r.send("\t\t") // Name, Alive: Space chooses
 	r.wait("Left/Right or Space chooses")
 	r.send(" ")
-	r.wait("(•) alive via TCP port")
-	has(t, r.frame(), "Alive port") // the port field shows only for this choice
-	r.send("\x1b")                  // Esc leaves the mask
+	r.wait("(•) TCP port")
+	has(t, r.frame(), "Up port") // the port field shows only for this choice
+	r.send("\x1b")               // Esc leaves the mask
 	r.wait("Last result")
 	r.send("\x03")
 	r.finish()
@@ -492,7 +492,7 @@ func TestHelp80(t *testing.T) {
 	has(t, rs[0], "Status › Help")
 	has(t, f, "move in the list", "Enter", "add a check", "edit a check", "remove a check", "menu:", "quit (asks first)", "Esc", "Since: when that state", "checking (no result yet")
 	lacks(t, f, "Last result", "From 100 columns")
-	has(t, rs[23], "Esc close")
+	has(t, rs[23], "Esc back")
 	r.send("\x1b")
 	r.wait("Last result")
 	lacks(t, r.frame(), "never quits")
@@ -768,11 +768,11 @@ func TestAddErrorFocus(t *testing.T) {
 	r.wait("Error: TCP ports: port \"abc\"")
 	r.send("d") // typed where the mistake is
 	r.wait("abcd")
-	r.send("\x1b[A\x1b[A\x1b[A" + strings.Repeat("\x7f", 12)) // up to Address (the hidden Alive port is skipped), empty it
+	r.send("\x1b[A\x1b[A\x1b[A" + strings.Repeat("\x7f", 12)) // up to Address (the hidden Up port is skipped), empty it
 	r.send("\r\r\r\r")
 	r.wait("Error: Address: type an IP address")
 	r.send("host:22\r\r\r\r") // a port in the Host mask belongs in TCP ports
-	r.wait("no port here, use TCP ports")
+	r.wait("no port in the address: ports go in the TCP ports field")
 	r.send("\x1b")
 	r.wait("Last result")
 	r.send("a")

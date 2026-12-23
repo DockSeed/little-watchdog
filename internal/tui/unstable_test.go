@@ -52,16 +52,22 @@ func TestUnstableHeader(t *testing.T) {
 		ent{"tcp", "dns2", "OK", "open", 0, time.Time{}, time.Time{}},
 		ent{"tcp", "dns3", "OK", "open", 0, time.Time{}, time.Time{}})
 	state.Beat(sf, time.Now())
-	p := newCfg(t, "STATE_FILE="+sf+"\nHTTP_NAS=http://b/\nTCP_DNS=h:53\n")
-	for _, c := range []struct{ term, sgr string }{{"xterm-256color", "1;38;5;220;48;5;234m 1 checking"}, {"linux", "1;93;40m 1 checking"}} {
+	p := newCfg(t, "STATE_FILE="+sf+"\nHTTP_NAS=http://b/\nTCP_DNS=h:53\n"+sysOff)
+	for _, c := range []struct{ term, sgr string }{{"xterm-256color", "1;38;5;220;48;5;234m 1 OK, 1 checking"}, {"linux", "1;93;40m 1 OK, 1 checking"}} {
 		r := start(t, &App{Path: p, Size: sized, Getenv: env("TERM", c.term, "LANG", "C.UTF-8")})
-		r.wait("1 checking")
-		has(t, check80(t, r.frame())[0], "1 checking")
+		r.wait("1 OK, 1 checking")
+		has(t, check80(t, r.frame())[0], "1 OK, 1 checking")
 		has(t, r.raw(), c.sgr)
 		r.send("\x03")
 		r.finish()
 	}
-	r := start(t, &App{Path: p, Size: sized, Getenv: env("TERM", "dumb")})
+	// the machine checks have no result in this state file: the list says checking, so the header may not say all OK
+	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_DNS=h:53\n"), Size: sized})
+	r.wait("1 OK, 4 checking")
+	lacks(t, check80(t, r.frame())[0], "all OK")
+	r.send("\x03")
+	r.finish()
+	r = start(t, &App{Path: p, Size: sized, Getenv: env("TERM", "dumb")})
 	r.wait("checking nas")
 	r.send("\x03")
 	r.finish()
@@ -84,8 +90,12 @@ func TestStateWordAndSentence(t *testing.T) {
 		{"no result yet", state.Entry{}, false, "checking", sRowDim, "checking, no result yet. The service runs the check within 1m."},
 		{"no result, service down", state.Entry{}, true, "", sRowDim, "no result: the service is not running. Start it: sudo systemctl start little-watchdog"},
 		{"off", state.Entry{ID: offID + "temp"}, false, "", sRowDim, "off, not checked, no alarms. Press e to turn it on."},
-		{"warm-up", state.Entry{Reported: checks.UNKNOWN, Since: at(7, 45), NoValue: true}, false, "checking", sRowDim,
-			"checking since 07:45, no verdict yet: the first values are still being collected, or could not be read."},
+		{"warm-up", state.Entry{Type: "cpu", Reported: checks.UNKNOWN, Since: at(7, 45), NoValue: true, Value: "1% (1m of 15m avg)"}, false, "checking", sRowDim,
+			"checking since 07:45, no verdict yet: the 15m average is being collected; the verdict comes within a round."},
+		{"first value pending", state.Entry{Type: "cpu", Reported: checks.UNKNOWN, Since: at(7, 45), NoValue: true, Value: "first value at 07:46"}, false, "checking", sRowDim,
+			"checking since 07:45, no verdict yet: the 15m average is being collected; the verdict comes within a round."},
+		{"read error", state.Entry{Type: "temp", Reported: checks.UNKNOWN, Since: at(7, 45), NoValue: true, Value: "no sensor"}, false, "checking", sRowDim,
+			"checking since 07:45, no verdict: the value could not be read. (no sensor)"},
 		{"first try failed", state.Entry{Reported: checks.UNKNOWN, Since: at(7, 45), DownSince: at(7, 45), Fails: 1}, false, "checking", sWarn,
 			"checking since 07:45, the last try failed (1 of 3). FAIL is shown after 3 failed tries in a row."},
 		{"OK", state.Entry{Reported: checks.OK, Since: at(6, 0)}, false, "OK", sOK, "OK since 06:00"},
@@ -107,5 +117,12 @@ func TestStateWordAndSentence(t *testing.T) {
 				t.Errorf("details: %q\nwant      %q", got, c.text)
 			}
 		})
+	}
+	// with the service start known, the warm-up names the time of the verdict
+	m := &model{snap: snapshot{cfg: cfg, foot: &state.Footprint{Started: at(8, 50)}}}
+	warm := state.Entry{Type: "cpu", Reported: checks.UNKNOWN, Since: at(8, 50), NoValue: true, Value: "1% (1m of 15m avg)"}
+	want := "checking since 08:50, no verdict yet: the 15m average is being collected; the verdict comes at about 09:05."
+	if got := m.stateText(warm, now); got != want {
+		t.Errorf("warm-up with start: %q\nwant %q", got, want)
 	}
 }

@@ -85,6 +85,7 @@ type form struct {
 	secret bool  // field 0 is masked; Ctrl-R shows it
 	reveal bool
 	cur    string // fingerprint of the value in use, shown under the fields
+	foot   string // a dim line under the buttons: context, not part of the form
 	note   string
 	idx    int                         // focus: the fields, then the buttons
 	skip   func(i int) bool            // field i is not shown now (and not focused), if set
@@ -188,6 +189,7 @@ type model struct {
 	scur       int    // list cursor, among the lines it can stand on
 	fresh      bool   // no config file at the start: the first saved check is followed by the notifications question
 	ncur       int    // notifications question: 0 Telegram, 1 show here only
+	nasked     bool   // the question is on screen; before that, the save message alone
 	note       string // one line for the hint bar until the next key
 	help       bool
 	cached     bool // snap holds a parse of cfgText
@@ -687,8 +689,8 @@ func (m *model) settingsForm() {
 	})
 	copy(f.vals, vals)
 	f.note = "New values apply from the next round."
-	if ft := m.snap.foot; ft != nil && !m.snap.stale { // what the service itself costs: here, not in the menu
-		f.cur = footLine(ft, c.StateInRAM)
+	if ft := m.snap.foot; ft != nil && !m.snap.stale { // what the service itself costs: a dim line under the buttons
+		f.foot = footLine(ft, c.StateInRAM)
 	}
 }
 
@@ -782,11 +784,20 @@ func (m *model) afterAdd(saved bool) {
 	if c := m.snap.cfg; c == nil || !tgOff(c) {
 		return
 	}
-	m.dk, m.flow, m.ncur = dNotify, "Notifications", 1
+	m.dk, m.flow, m.ncur, m.nasked = dNotify, "Notifications", 1, false
 }
 
 // notifyKey: the question after the first check.
 func (m *model) notifyKey(k Key) {
+	if !m.nasked { // first the save message alone: a reflex Enter on it decides nothing
+		switch {
+		case k.Code == Esc:
+			m.dk = dNone
+		case k.Code == Enter:
+			m.nasked = true
+		}
+		return
+	}
 	m.ncur = move(k, m.ncur, 2)
 	switch {
 	case k.Code == Esc:
@@ -799,14 +810,18 @@ func (m *model) notifyKey(k Key) {
 	}
 }
 
-// drawNotify draws what the save said and the question.
+// drawNotify draws what the save said; after Enter, the question on its own.
 func (m *model) drawNotify(fr *frame) (string, []kv) {
 	w := fr.cw()
 	var rows []drow
-	for _, l := range m.lines {
-		rows = append(rows, wrapRows(l, w, sDlg)...)
+	if !m.nasked {
+		for _, l := range m.lines {
+			rows = append(rows, wrapRows(l, w, sDlg)...)
+		}
+		fr.lines(rows)
+		return "Next: one optional question, how you want to hear about failures.", []kv{{"Enter", "continue"}, {"Esc", "skip"}}
 	}
-	rows = append(rows, line("", sDlg), line("Notifications", sDbold), line("", sDlg))
+	rows = append(rows, line("How do you want to hear about failures?", sDbold), line("", sDlg))
 	opts := []struct{ name, about string }{
 		{"Set up Telegram", "A message on your phone when a check fails. Needs a bot token from @BotFather."},
 		{"No, show here only", "Failures show in this list and in the journal. Telegram can be added later: m, Telegram."},

@@ -32,10 +32,10 @@ func sysChecks(c *config.Config) []sysCheck {
 		return s
 	}
 	rows := []sysCheck{
-		mk("cpu", "cpu", "CPU_MAX_PCT", d.CPUMaxPct, c.CPUMaxPct, "alarm above %g%% (%s average)", c.CPUMaxPct, every(c.CPUWindow)),
-		mk("memory", "mem", "MEM_MIN_AVAIL_PCT", d.MemMinAvail, c.MemMinAvail, "alarm below %g%% available", c.MemMinAvail),
-		mk("disk", "disk", "DISK_MIN_FREE_PCT", d.DiskMinFree, c.DiskMinFree, "alarm below %g%% free", c.DiskMinFree),
-		mk("temperature", "temp", "TEMP_MAX_C", d.TempMaxC, c.TempMaxC, "alarm above %g C", c.TempMaxC),
+		mk("cpu", "cpu", "CPU_MAX_PCT", d.CPUMaxPct, c.CPUMaxPct, "above %g%% (%s average)", c.CPUMaxPct, every(c.CPUWindow)),
+		mk("memory", "mem", "MEM_MIN_AVAIL_PCT", d.MemMinAvail, c.MemMinAvail, "below %g%% available", c.MemMinAvail),
+		mk("disk", "disk", "DISK_MIN_FREE_PCT", d.DiskMinFree, c.DiskMinFree, "below %g%% free", c.DiskMinFree),
+		mk("temperature", "temp", "TEMP_MAX_C", d.TempMaxC, c.TempMaxC, "above %g C", c.TempMaxC),
 	}
 	if len(c.DiskPaths) == 0 { // a limit without a disk to watch checks nothing
 		rows[2].on, rows[2].limit = false, "off"
@@ -113,7 +113,7 @@ func (m *model) sysForm(s sysCheck) {
 	f.skip = func(i int) bool { return i > 0 && f.vals[0] == "off" }
 }
 
-// machineForm is Add check > This machine: the four own-host checks on or off, and the disks.
+// machineForm is Add check > This machine: built-in checks: the four own-host checks on or off, and the disks.
 // The limits stay with e on the check. The probe is not needed: the daemon reads /proc itself.
 func (m *model) machineForm() *form {
 	c := m.snap.cfg
@@ -137,7 +137,7 @@ func (m *model) machineForm() *form {
 		opts: [][]string{onOff, onOff, onOff, onOff, nil},
 	}
 	defs := []float64{d.CPUMaxPct, d.MemMinAvail, d.DiskMinFree, d.TempMaxC}
-	f := m.newForm("This machine", spec, []string{"Save", "Cancel"}, func(f *form) string {
+	f := m.newForm("Built-in checks", spec, []string{"Save", "Cancel"}, func(f *form) string {
 		tmp := m.file.Clone()
 		var on []string
 		for i, sc := range scs {
@@ -169,7 +169,7 @@ func (m *model) machineForm() *form {
 			what = strings.Join(on, ", ")
 		}
 		m.lines = nil
-		m.afterAdd(m.commit(tmp, "This machine: "+what+" on."))
+		m.afterAdd(m.commit(tmp, "Built-in checks on: "+what+"."))
 		return ""
 	})
 	m.flow = "Add check"
@@ -177,6 +177,7 @@ func (m *model) machineForm() *form {
 		f.vals[i] = map[bool]string{true: "on", false: "off"}[sc.on]
 	}
 	f.vals[4] = paths
+	f.note = "These checks of this machine run from the start; this adds nothing, it switches them on or off."
 	f.skip = func(i int) bool { return i == 4 && f.vals[2] == "off" }
 	return f
 }

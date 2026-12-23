@@ -134,7 +134,7 @@ func TestMachineChecksLockedWithoutWriteAccess(t *testing.T) {
 	r.finish()
 }
 
-// Add check > This machine: the built-in checks on or off and the disks, in one mask.
+// Add check > This machine, built-in checks: the built-in checks on or off and the disks, in one mask.
 func TestAddThisMachine(t *testing.T) {
 	p := aliveCfg(t, "TCP_B=h:1\n")
 	r := start(t, &App{Path: p, Size: sized})
@@ -142,10 +142,10 @@ func TestAddThisMachine(t *testing.T) {
 	r.send("ajjjj\r") // the fifth kind
 	r.wait("Disk paths")
 	f := r.frame()
-	has(t, f, "Status › Add check › This machine", "CPU", "(•) on", "Temperature")
+	has(t, f, "Status › Add check › Built-in checks", "CPU", "(•) on", "Temperature")
 	r.send("\x1b[B\x1b[B\x1b[B ") // Temperature: off
 	r.send("\x1b[B" + wipe + "/,/tmp\r")
-	r.wait("This machine: cpu, memory, disk on.")
+	r.wait("Built-in checks on: cpu, memory, disk.")
 	got := read(t, p)
 	if !strings.Contains(got, "DISK_PATHS=/,/tmp\n") || !strings.Contains(got, "TEMP_MAX_C=0\n") || strings.Contains(got, "CPU_MAX_PCT") {
 		t.Fatalf("%q", got) // only what changed is written

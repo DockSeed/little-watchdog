@@ -97,7 +97,7 @@ func TestPaneFollowsCursor(t *testing.T) {
 	r.wait("Type      cpu")
 	r.send("jjj")
 	r.wait("Type      temp")
-	has(t, r.frame(), "Alarm     alarm above 85 C") // the limit of a machine check is part of its details
+	has(t, r.frame(), "Alarm     above 85 C") // the limit of a machine check is part of its details
 	r.send("\x03")
 	r.finish()
 }
@@ -143,7 +143,7 @@ func TestMaskBesideList(t *testing.T) {
 		lw, _ := splitW(sz[0])
 		for _, c := range []struct{ keys, want string }{
 			{"a", "What do you want to watch?"},
-			{"\r", "Alive  "}, // the Host mask
+			{"\r", "Up check  "}, // the Host mask
 			{"\x1b" + "m", "Notifications"},
 			{"jj\r", "Check every"}, // Settings
 			{"\x1b" + "jjjjjjd", "Remove photos?"},

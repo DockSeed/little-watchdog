@@ -4,15 +4,14 @@
 watchdog sees and changes its config. The watchdog itself runs as a service;
 quitting `little-wd` does not stop it.
 
-The pictures show a demo homelab, taken from little-wd 0.6.0.
+The pictures show a demo homelab.
 
 ## The list
 
-![Status at 80 columns: system checks, then services grouped by host, Photos failing](images/status.png)
+![The list at 120 columns: this machine, then the hosts with their checks, Photos failing; details of the line under the cursor on the right](images/status.png)
 
-`little-wd` opens on the list of checks. There is no menu in front of it: what
-is wrong shows at once, and every action is a key on the list, shown in the
-bottom line.
+`little-wd` opens on the list of checks. What is wrong shows at once, and every
+action is a key on the list, shown in the bottom line.
 
 One line per check, in three groups: **This machine** (CPU, memory, disk,
 temperature), then **Hosts** (each host with two or more checks, under its name:
@@ -49,7 +48,7 @@ otherwise for example `5 OK, 1 checking`; `FAIL` comes first (`2 FAIL`).
 
 ## Details
 
-![Details of the failing check Photos: state, last result, the last 30 minutes and what to do](images/details.png)
+![Details of the failing check Photos: state, result, the last 30 minutes and what to do](images/details.png)
 
 The details follow the cursor; they need no Enter on a wide terminal. On a
 narrow one, Enter shows them over the whole screen and Esc comes back.
@@ -75,13 +74,14 @@ block.
 
 ## Add check, edit, remove
 
-![The Add check form](images/add-check.png)
+![Add check, Host: the result of each check, shown before anything is saved](images/add-check.png)
 
 `a` asks what to watch: Host, TCP port, HTTP(S), Ping or This machine. Each has a short form
 with only the fields it needs; the name is always optional. A Host is one address
 with **Up check**: Ping, TCP port (for a machine that blocks ping; one port that
-opens or refuses, with its **Up port** field) or none, and a list of TCP ports. `host:22,80,443` makes
-one TCP check per port, also in the TCP port form. HTTP(S) can require a 2xx status
+opens or refuses, with its **Up port** field) or none, and a list of TCP ports. In the TCP port form
+`host:22,80,443` makes one TCP check per port; the Host form takes ports only in
+its own field. HTTP(S) can require a 2xx status
 and a text on the page. "This machine: built-in checks" adds nothing; it is one form for CPU, memory, disk
 and temperature, which run from the start (on or off) and the disks to watch, for example `/,/data`; it is not probed, the
 limits stay with `e` on each check.
@@ -133,7 +133,7 @@ CPU and disk writes.
 
 ## Wide and narrow terminals
 
-![The list at 160 columns: the details of the check under the cursor and this machine's last 24 hours](images/menu-wide.png)
+![The list at 160 columns: the details of the check under the cursor and this machine's last 24 hours](images/wide.png)
 
 | Width | Layout |
 |---|---|

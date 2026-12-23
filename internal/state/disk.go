@@ -79,16 +79,10 @@ const refreshEvery = 10 * time.Minute
 // (a flapping check); changes of the reported state and messages are written at once.
 const counterEvery = 5 * time.Minute
 
-// warmEvery is the shortest gap between two writes caused only by warm-up values (the CPU
-// window filling after a start or reload): the screen shows them, the 10 min refresh is too late.
-// Below a minute, so a 1 min round whose results come a little early still writes each round.
-const warmEvery = 50 * time.Second
-
 // SaveIfDue writes only when something that matters changed or the file is older than refreshEvery.
 func (e *Engine) SaveIfDue(path string, now time.Time) error {
 	e.mu.Lock()
-	due := e.dirty || e.savedAt.IsZero() || now.Sub(e.savedAt) >= refreshEvery || (e.cdirty && now.Sub(e.cAt) >= counterEvery) ||
-		(e.wdirty && now.Sub(e.savedAt) >= warmEvery)
+	due := e.dirty || e.savedAt.IsZero() || now.Sub(e.savedAt) >= refreshEvery || (e.cdirty && now.Sub(e.cAt) >= counterEvery)
 	e.mu.Unlock()
 	if !due {
 		return nil
@@ -120,7 +114,7 @@ func (e *Engine) save(path string, now time.Time) (rerr error) {
 	if e.cdirty {
 		e.cAt = now
 	}
-	e.dirty, e.cdirty, e.wdirty = false, false, false
+	e.dirty, e.cdirty = false, false
 	e.mu.Unlock()
 	defer func() { // any failure keeps the state dirty, so the next cycle writes again
 		if rerr != nil {

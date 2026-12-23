@@ -59,11 +59,11 @@ func TestStatusDimsAWarmUpPlaceholder(t *testing.T) {
 	os.WriteFile(sf, []byte(strings.Replace(string(b), `"value":"first value in 1 min"`, `"value":"first value in 1 min","no_value":true`, 1)), 0o600)
 	state.Beat(sf, time.Now())
 	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_DNS=h:53\n"), Size: sized})
-	r.wait("first value in 1 min")
-	has(t, r.raw(), "38;5;252;48;5;240mfirst value in 1 min") // sFocusDim on the bar
-	r.send("jjjj")                                            // memory, disk, temperature, dns
+	r.wait("collecting the average")
+	has(t, r.raw(), "38;5;252;48;5;240mcollecting the average") // sFocusDim on the bar
+	r.send("jjjj")                                              // memory, disk, temperature, dns
 	r.wait("dns: OK")
-	has(t, r.raw(), "38;5;245;48;5;234mfirst value in 1 min") // sRowDim
+	has(t, r.raw(), "38;5;245;48;5;234mcollecting the average") // sRowDim
 	if strings.Contains(r.raw(), "38;5;245;48;5;234mopen in 0ms") {
 		t.Fatal("a measured value is dimmed")
 	}

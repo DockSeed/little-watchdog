@@ -1276,3 +1276,62 @@ func TestMain(m *testing.M) {
 	os.RemoveAll(d)
 	os.Exit(code)
 }
+
+// headless is a model without the loop: keys go in by hand, posted work lands in m.ev.
+func headless(t *testing.T, p string) *model {
+	t.Helper()
+	f, err := config.OpenFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	a := &App{Path: p, Size: sized, Getenv: env("TERM", "xterm-256color", "LANG", "C.UTF-8")}
+	m := &model{a: a, ctx: ctx, th: newTheme(a.getenv()), file: f, mode: modeFull, ev: make(chan func(*model), 16), done: make(chan struct{})}
+	m.refresh()
+	return m
+}
+
+func (m *model) type_(s string) {
+	for _, k := range Decode([]byte(s)) {
+		m.key(k)
+	}
+}
+
+func (m *model) next(t *testing.T) func(*model) {
+	t.Helper()
+	select {
+	case fn := <-m.ev:
+		return fn
+	case <-time.After(5 * time.Second):
+		t.Fatal("no posted result")
+		return nil
+	}
+}
+
+// A result of a probe that Esc abandoned must not reach the next probe's plan.
+func TestLateProbeResultIsDropped(t *testing.T) {
+	_, port := listener(t)
+	_, p2 := listener(t)
+	m := headless(t, aliveCfg(t, ""))
+	m.type_("a\r") // Add check: the host mask (first kind)
+	m.type_("127.0.0.1\rNAS\r\r" + port + "\r")
+	late := m.next(t) // the first probe is done; its result is held back
+	m.type_("\x1b")   // Esc: back to the fields
+	m.form.idx = 4    // the ports field
+	m.type_("," + p2 + "\r\r")
+	if m.form == nil || m.form.phase != phBusy {
+		t.Fatalf("second probe not running: %+v", m.form)
+	}
+	late(m) // the old result arrives after the new probe started
+	if m.form.phase != phBusy {
+		t.Fatalf("old result was taken: phase %d", m.form.phase)
+	}
+	m.next(t)(m)
+	if m.form.phase != phResult || len(m.form.mk.lines) != len(m.form.mk.pl.items) {
+		t.Fatalf("result: phase %d, %d lines for %d checks", m.form.phase, len(m.form.mk.lines), len(m.form.mk.pl.items))
+	}
+	if s := strings.Join(m.form.mk.lines, "\n"); strings.Contains(s, "canceled") {
+		t.Errorf("old result shown:\n%s", s)
+	}
+}

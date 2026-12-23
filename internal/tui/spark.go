@@ -163,7 +163,7 @@ func hostCurve(cs []state.HostCell, n int, lo, hi float64) (s string, top float6
 	return sb.String(), top, true
 }
 
-// hostRows describes the host curves (the pressure series the daemon keeps is not drawn: nothing here acts on it): label, series, scale and the unit of the peak text.
+// hostRows describes the host curves: label, series, scale and the unit of the peak text.
 var hostRows = []struct {
 	label, name string
 	lo, hi      float64

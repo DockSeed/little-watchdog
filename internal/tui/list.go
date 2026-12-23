@@ -311,7 +311,7 @@ func (m *model) drawList(fr *frame, now time.Time) string {
 		ind := 2 * btoi(r.child)
 		fr.put(y, colMark, mk, ms)
 		fr.put(y, colName+ind, fit(e.Name, nw-1-ind), ts)
-		value := e.Value
+		value := m.shownValue(e, now)
 		if unstable(e) && e.Detail != "" {
 			value = e.Detail
 		}

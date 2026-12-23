@@ -153,3 +153,69 @@ func TestAddThisMachine(t *testing.T) {
 	r.send("x\x03") // not the first check of a fresh start: no question
 	r.finish()
 }
+
+func TestEveryIsTheShortFormTheConfigReads(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		10 * time.Minute: "10m", 30 * time.Minute: "30m", 90 * time.Minute: "1h30m",
+		time.Hour: "1h", time.Minute: "1m", 90 * time.Second: "1m30s", 30 * time.Second: "30s",
+	} {
+		if got := every(d); got != want {
+			t.Errorf("every(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestSystemChecksFormKeepsALongWindowSavable(t *testing.T) {
+	r, p := sysRig(t, "CPU_WINDOW=1h30m\n")
+	r.send("e")
+	r.wait("Percent")
+	has(t, r.frame(), "1h30m")
+	r.send("\r\r\r") // Save without touching the window
+	r.wait("Saved")
+	if got := read(t, p); !strings.Contains(got, "CPU_WINDOW=1h30m\n") {
+		t.Fatal(got)
+	}
+	r.send("x")
+	r.wait("Last result")
+	r.send("\x03")
+	r.finish()
+}
+
+func TestDiskWithoutPathsIsOffAndTheMaskTurnsItOnWithRoot(t *testing.T) {
+	r, p := sysRig(t, "DISK_PATHS=\n")
+	has(t, check80(t, r.frame())[5], "disk", "off")
+	r.send("jje \r\r") // Check: on, Percent, Enter
+	r.wait("disk limit saved.")
+	if got := read(t, p); !strings.Contains(got, "DISK_PATHS=/\n") {
+		t.Fatal(got)
+	}
+	r.send("x")
+	r.wait("Last result")
+	has(t, check80(t, r.frame())[5], "disk", "77% free")
+	r.send("\x03")
+	r.finish()
+}
+
+// One disk path leaves DISK_PATHS through the Disk paths field of Built-in checks.
+func TestRemoveOneDiskPathInTheMask(t *testing.T) {
+	for _, c := range []struct{ name, before, typed, want string }{
+		{"middle", "/,/data,/home", "/,/home", "DISK_PATHS=/,/home\n"},
+		{"first", "/,/data,/home", "/data,/home", "DISK_PATHS=/data,/home\n"},
+		{"down to one", "/,/data", "/", "DISK_PATHS=/\n"},
+	} {
+		p := aliveCfg(t, "TCP_B=h:1\nDISK_PATHS="+c.before+"\n")
+		r := start(t, &App{Path: p, Size: sized})
+		r.wait("Last result")
+		r.send("ajjjj\r")
+		r.wait("Disk paths")
+		has(t, r.frame(), c.before)
+		r.send("\x1b[B\x1b[B\x1b[B\x1b[B" + strings.Repeat("\x7f", 20) + c.typed + "\r")
+		r.wait("Built-in checks on:")
+		got := read(t, p)
+		if !strings.Contains(got, "\n"+c.want) || strings.Count(got, "DISK_PATHS") != 1 {
+			t.Errorf("%s: %q", c.name, got)
+		}
+		r.send("x\x03")
+		r.finish()
+	}
+}

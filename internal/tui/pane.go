@@ -94,6 +94,7 @@ func (fr *frame) buttons(names []string, focus, w int) (rs []drow) {
 // caret cell and the rest (filled with "_"); a long value scrolls to keep the caret in view.
 func fieldView(v string, fw, pos int, focus bool) (pre, cur, post string) {
 	r := []rune(v)
+	fw = max(fw, 1)
 	if !focus {
 		if len(r) > fw {
 			return string(r[:fw-1]) + ">", "", ""
@@ -120,7 +121,7 @@ func fieldView(v string, fw, pos int, focus bool) (pre, cur, post string) {
 	if st+fw < len(r) {
 		cells[fw-1] = '>'
 	}
-	cx := min(p-st, fw-1)
+	cx := max(min(p-st, fw-1), 0)
 	c := " "
 	if p < len(r) {
 		c = string(r[p])

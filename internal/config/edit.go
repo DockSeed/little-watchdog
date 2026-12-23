@@ -150,6 +150,8 @@ func (f *File) Save() error {
 			}
 			f.backed = true
 		}
+	} else if _, err := os.Stat(f.Path); err == nil {
+		return ErrChanged // missing when opened, there now: not ours to replace
 	}
 	if err := writeAtomic(f.Path, []byte(f.Text())); err != nil {
 		return err

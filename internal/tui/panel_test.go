@@ -15,8 +15,8 @@ import (
 	"github.com/DockSeed/little-watchdog/internal/state"
 )
 
-// fakeProc is a /proc tree with load, uptime and (if psi) pressure files.
-func fakeProc(t *testing.T, psi bool) string {
+// fakeProc is a /proc tree with load and uptime.
+func fakeProc(t *testing.T) string {
 	t.Helper()
 	d := t.TempDir()
 	put := func(name, body string) {
@@ -28,11 +28,6 @@ func fakeProc(t *testing.T, psi bool) string {
 	}
 	put("loadavg", "0.52 0.40 0.31 1/234 5678\n")
 	put("uptime", "273600.50 1000.00\n") // 3 d 4 h
-	if psi {
-		put("pressure/cpu", "some avg10=1.25 avg60=0.50 avg300=0.10 total=123\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
-		put("pressure/memory", "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
-		put("pressure/io", "some avg10=4.00 avg60=2.00 avg300=1.00 total=9\nfull avg10=3.00 avg60=1.00 avg300=0.50 total=7\n")
-	}
 	return d
 }
 
@@ -72,7 +67,7 @@ func checkSize(t *testing.T, f string, w, h int) []string {
 func col(row string, x int) string { return string([]rune(row)[x]) }
 
 func TestStatusPanel130(t *testing.T) {
-	r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t, true)})
+	r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t)})
 	r.wait("load 1/5/15 min")
 	f := r.frame()
 	rs := checkSize(t, f, 130, 30)
@@ -94,7 +89,7 @@ func TestStatusPanel130(t *testing.T) {
 	host, _ := os.Hostname()
 	has(t, f, host+" right now", "load 1/5/15 min 0.52 0.40 0.31 on "+plural(runtime.NumCPU(), "CPU", "CPUs"),
 		"uptime          3 d 4 h")
-	lacks(t, f, "waited", "10s    60s", "1.25%") // the pressure files are there, the pane does not show them
+	lacks(t, f, "waited", "10s    60s") // no pressure table
 	head, last := -1, -1
 	for i, row := range rs {
 		if strings.Contains(row, "│ Telegram") {
@@ -125,7 +120,7 @@ func TestStatusPanel130(t *testing.T) {
 }
 
 func TestStatusPanel160(t *testing.T) {
-	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 160, 40 }, Proc: fakeProc(t, true)})
+	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 160, 40 }, Proc: fakeProc(t)})
 	r.wait("load 1/5/15 min")
 	f := r.frame()
 	rs := checkSize(t, f, 160, 40)
@@ -141,20 +136,20 @@ func TestStatusPanel160(t *testing.T) {
 }
 
 func TestStatusPanelErrors(t *testing.T) {
-	proc := fakeProc(t, false)
+	proc := fakeProc(t)
 	os.Remove(filepath.Join(proc, "loadavg"))
 	os.WriteFile(filepath.Join(proc, "uptime"), []byte("garbage\n"), 0o600)
 	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 160, 40 }, Proc: proc})
 	r.wait("load 1/5/15 min not found")
 	has(t, r.frame(), "uptime          unexpected format")
-	lacks(t, r.frame(), "waited", "no PSI")
+	lacks(t, r.frame(), "waited")
 	r.send("\x03")
 	r.finish()
 }
 
 func TestStatusPanelLow(t *testing.T) {
 	for _, h := range []int{24, 18, 14} {
-		r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, h }, Proc: fakeProc(t, true)})
+		r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, h }, Proc: fakeProc(t)})
 		r.send("jjjjjj")
 		r.wait("Address   http://192.0.2.12:2283/")
 		f := r.frame()
@@ -175,7 +170,7 @@ func TestStatusPanelLow(t *testing.T) {
 func TestStatusPanelIdleRedraws(t *testing.T) {
 	old := sysEvery
 	sysEvery = 300 * time.Millisecond
-	proc := fakeProc(t, true)
+	proc := fakeProc(t)
 	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 130, 30 }, Proc: proc})
 	r.wait("load 1/5/15 min")
 	stop := make(chan struct{})
@@ -208,7 +203,7 @@ func TestStatusPanelIdleRedraws(t *testing.T) {
 }
 
 func TestStatusPanelASCII(t *testing.T) {
-	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t, true),
+	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t),
 		Getenv: env("TERM", "linux", "LANG", "C")})
 	r.wait("load 1/5/15 min")
 	f := r.frame()
@@ -223,7 +218,7 @@ func TestStatusPanelASCII(t *testing.T) {
 }
 
 func TestReadSysThrottled(t *testing.T) {
-	proc := fakeProc(t, true)
+	proc := fakeProc(t)
 	m := &model{a: &App{Proc: proc}}
 	t0 := time.Now()
 	if s := m.readSys(t0); s.load[0] != "0.52" || s.up != 273600500*time.Millisecond {
@@ -249,7 +244,7 @@ func TestReadSysThrottled(t *testing.T) {
 }
 
 func TestFootprintInSettingsNotPanelOrMenu(t *testing.T) {
-	r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t, true)})
+	r := start(t, &App{Path: footFixture(t), Size: func() (int, int) { return 130, 30 }, Proc: fakeProc(t)})
 	r.wait("Type      cpu")
 	f := r.frame()
 	has(t, f, "uptime")
@@ -265,7 +260,7 @@ func TestFootprintInSettingsNotPanelOrMenu(t *testing.T) {
 }
 
 func TestFullWidth(t *testing.T) {
-	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 200, 40 }, Proc: fakeProc(t, true)})
+	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 200, 40 }, Proc: fakeProc(t)})
 	r.wait("right now")
 	rs := checkSize(t, r.frame(), 200, 40)
 	lw, _ := splitW(200)

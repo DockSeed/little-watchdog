@@ -83,7 +83,7 @@ func (m *model) hostBlock(r lrow, now time.Time, w int) (rs []prow) {
 	nw = min(nw, max(w/2, 10))
 	for _, e := range es {
 		mk, ms := m.markOf(e)
-		value := e.Value
+		value := m.shownValue(e, now)
 		if unstable(e) && e.Detail != "" {
 			value = e.Detail
 		}
@@ -169,7 +169,7 @@ func (m *model) checkBlock(now time.Time, w, n int, curves bool) (rs []prow) {
 		value = e.Detail
 	}
 	if e.NoValue {
-		value, vs = e.Value, sRowDim
+		value, vs = m.shownValue(e, now), sRowDim
 	}
 	if value == "" {
 		value = "-"
@@ -285,8 +285,7 @@ func procErr(err error) string {
 	return "not readable"
 }
 
-// machineBlock is the panel's bottom: load and uptime from /proc, and the 24 h curves. The
-// pressure stall values (/proc/pressure) are not shown: nothing here acts on them.
+// machineBlock is the panel's bottom: load and uptime from /proc, and the 24 h curves.
 func (m *model) machineBlock(now time.Time, w int, curves bool) (rs []prow) {
 	s := m.readSys(now)
 	const lw = 16

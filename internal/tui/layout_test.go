@@ -4,6 +4,7 @@
 package tui
 
 import (
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func TestLayoutBySize(t *testing.T) {
 		w, h int
 		two  bool
 	}{{80, 24, false}, {99, 30, false}, {100, 30, true}, {120, 30, true}, {200, 50, true}} {
-		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return c.w, c.h }, Proc: fakeProc(t, true)})
+		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return c.w, c.h }, Proc: fakeProc(t)})
 		r.wait("Last result")
 		rs := checkSize(t, r.frame(), c.w, c.h)
 		lw, _ := splitW(c.w)
@@ -77,7 +78,7 @@ func TestLayoutBySize(t *testing.T) {
 
 // The pane belongs to the line under the cursor: a check, a host, a machine check.
 func TestPaneFollowsCursor(t *testing.T) {
-	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 120, 30 }, Proc: fakeProc(t, true)})
+	r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 120, 30 }, Proc: fakeProc(t)})
 	r.wait("Type      cpu")
 	r.send("jjjj") // memory, disk, temperature, the host line
 	r.wait("│ 192.0.2.12")
@@ -105,7 +106,7 @@ func TestPaneFollowsCursor(t *testing.T) {
 // Esc is back or close, in every view, and never ends the program; q asks first.
 func TestEscNeverQuits(t *testing.T) {
 	for _, w := range []int{80, 120} {
-		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return w, 30 }, Proc: fakeProc(t, true)})
+		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return w, 30 }, Proc: fakeProc(t)})
 		r.wait("Last result")
 		for _, keys := range []string{
 			"\x1b",          // the list
@@ -138,7 +139,7 @@ func TestEscNeverQuits(t *testing.T) {
 // Masks open beside the list, not over an empty frame; narrow, they take the whole view. Fields stop at a fixed width.
 func TestMaskBesideList(t *testing.T) {
 	for _, sz := range [][2]int{{120, 30}, {200, 50}} {
-		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return sz[0], sz[1] }, Proc: fakeProc(t, true)})
+		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return sz[0], sz[1] }, Proc: fakeProc(t)})
 		r.wait("Last result")
 		lw, _ := splitW(sz[0])
 		for _, c := range []struct{ keys, want string }{
@@ -271,6 +272,87 @@ func TestAddingAnExistingTargetWarns(t *testing.T) {
 	} {
 		if got := sameTarget(c.typ, c.a, c.b); got != c.want {
 			t.Errorf("sameTarget(%q, %q, %q) = %v", c.typ, c.a, c.b, got)
+		}
+	}
+}
+
+// A very long name is cut in the list; every row keeps the terminal width, the value and the time stay.
+func TestLongNameKeepsTheLayout(t *testing.T) {
+	long := strings.Repeat("N", 150)
+	sf := writeState(t,
+		ent{"tcp", strings.ToLower(long), "OK", "port open, 0 ms", 0, time.Time{}, time.Time{}},
+		ent{"tcp", "short", "OK", "port open, 1 ms", 0, time.Time{}, time.Time{}})
+	for _, sz := range [][2]int{{80, 24}, {120, 30}, {40, 20}, {200, 40}} {
+		w, h := sz[0], sz[1]
+		m := headless(t, newCfg(t, "STATE_FILE="+sf+"\nTCP_"+long+"=h:1 name=\""+long+"\"\nTCP_SHORT=h:2 name=\"short\"\n"))
+		m.a.Size = func() (int, int) { return w, h }
+		var b strings.Builder
+		m.render(&b)
+		rs := rows(sgrRe.ReplaceAllString(strings.TrimPrefix(b.String(), "\x1b[H"), ""))
+		if len(rs) != h {
+			t.Fatalf("%dx%d: %d rows", w, h, len(rs))
+		}
+		for i, r := range rs {
+			if n := len([]rune(r)); n != w {
+				t.Errorf("%dx%d row %d has %d cells: %q", w, h, i, n, r)
+			}
+		}
+		f := strings.Join(rs, "\n")
+		if strings.Contains(f, long) {
+			t.Errorf("%dx%d: name not cut", w, h)
+		}
+		if w >= 80 && (!strings.Contains(f, "port open, 0 ms") || !strings.Contains(f, "short")) {
+			t.Errorf("%dx%d: value or short row lost:\n%s", w, h, f)
+		}
+	}
+}
+
+// fieldView keeps its cuts inside the field for every width, caret and focus.
+func TestFieldViewTinyWidths(t *testing.T) {
+	for _, v := range []string{"", "a", "abcdef"} {
+		for fw := 1; fw <= 8; fw++ {
+			for pos := -1; pos <= len(v)+1; pos++ {
+				fieldView(v, fw, pos, true)
+				fieldView(v, fw, pos, false)
+			}
+			fieldView(v, fw, atEnd, true)
+		}
+	}
+}
+
+// Every view survives a terminal of 0..25 columns and 0..5 rows.
+func TestTinyTerminalsDoNotPanic(t *testing.T) {
+	long := "http://example.com/a/very/long/path/with/many/parts"
+	_, port := listener(t)
+	menu := []string{}
+	for k := 0; k < 9; k++ {
+		menu = append(menu, "m"+strings.Repeat("j", k)+"\r")
+	}
+	scenes := append([]string{
+		"", "\r", "?", "m", "a", "e", "d", "j", "\r\x1b",
+		"a\r", "aj\r", "ajj\r", "ajjj\r", "ajj\r" + long, "a\r127.0.0.1\rNAS\r\r" + port + "\r\r",
+		"ajj\r" + long + "\r\r", "ajj\r" + long + "\r\r\t\t\t\r", "e\r", "e\r\r\r",
+	}, menu...)
+	for _, keys := range scenes {
+		w, h := 80, 24
+		a := &App{Size: func() (int, int) { return w, h }}
+		m := headless(t, fixture(t))
+		m.a = a
+		m.a.Path = m.file.Path
+		m.a.Getenv = env("TERM", "xterm-256color", "LANG", "C.UTF-8")
+		m.type_(keys)
+		for w = 0; w <= 25; w++ {
+			for h = 0; h <= 5; h++ {
+				m.last = ""
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							t.Errorf("keys %q at %dx%d: %v", keys, w, h, r)
+						}
+					}()
+					m.render(io.Discard)
+				}()
+			}
 		}
 	}
 }

@@ -4,6 +4,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"time"
@@ -185,20 +186,22 @@ func (m *model) drawChrome(fr *frame, crumb, hint string, keys []kv, now time.Ti
 	}
 	var right string
 	chip, chipSt := "", sBg
-	switch {
-	case m.mode == modeExplore:
+	switch m.mode { // the mode stays in the text; the chip says how the checks are
+	case modeExplore:
 		right = "explore mode, no changes"
-	case m.mode == modeReadOnly:
+	case modeReadOnly:
 		right = "read-only"
+	}
+	switch {
 	case m.scr == scWelcome: // nothing to report before the first check
 	case m.snap.stale:
 		chip, chipSt = "service not running", sFail
 	case m.snap.cfg == nil && m.snap.cfgErr != "":
 		chip, chipSt = "config invalid", sFail
 	case m.snap.cfg == nil && m.snap.es == nil:
-		right = "no state"
+		right = cmp.Or(right, "no state")
 	case len(m.snap.es) == 0:
-		right = "no results yet"
+		right = cmp.Or(right, "no results yet")
 	case m.snap.bad > 0:
 		chip, chipSt = fmt.Sprintf("%d FAIL", m.snap.bad), sFail
 	case m.tgTrouble() != "":

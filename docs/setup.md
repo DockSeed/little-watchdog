@@ -1,7 +1,7 @@
 # Setup guide
 
-Four steps to the first alarm on your phone: install, first check, Telegram,
-dead-man's switch.
+Four steps: install, first check, Telegram (optional), dead-man's switch
+(recommended). Without Telegram the alarms show in `little-wd` and in the service log.
 
 ## 1. Install
 
@@ -52,38 +52,39 @@ Run `little-wd`. On the first start it greets you:
 
 ![Welcome screen: a sitting dog and "Welcome to Little Watchdog"](images/welcome.png)
 
-Press Enter to add your first check (Esc shows the empty list; `a` adds a check from
-there). Choose what to watch: Host, TCP port, HTTP(S), Ping or "This machine: built-in checks" (which adds nothing, it only switches the built-in ones). Each form
-asks only what it needs. The CPU, memory, disk and temperature of this machine are
-watched from the start (the group **This machine**); `e` on one of them changes its limit. The name is optional: any text, shown in the list and in Telegram.
+1. Press Enter. The list **What do you want to watch?** opens: Host, TCP port,
+   HTTP(S), Ping, or "This machine: built-in checks". Move with the arrow keys,
+   Enter chooses. (Esc skips to the empty list; `a` opens the same list there.)
+2. Fill in the form. It asks only what that kind needs; Enter moves to the next
+   field, Tab and the arrow keys too. The name is optional: any text, shown in
+   the list and in Telegram.
 
-![The Add check form with the address nas.lan:8384 and the name File sync](images/add-check.png)
+   | You choose | You type | OK when |
+   |---|---|---|
+   | Host | `nas.lan`; Up check Ping (or TCP port, or none); TCP ports `22,80,443` if you like | it answers ping; each port opens |
+   | TCP port | `192.168.1.10` and `22,80,443`, or `192.168.1.10:22,80,443` | each connection opens |
+   | HTTP(S) | `https://example.org` | any answer below 500, after redirects ("any answer counts"); a port that answers but is no website counts too (shown in yellow) |
+   | HTTP(S), status must be 2xx | `https://example.org/health`, optionally a text the page must contain | 200 to 299, after redirects |
+   | Ping | `192.168.1.10` or `nas.lan` | it answers ping |
 
-| You choose | You type | OK when |
-|---|---|---|
-| Host | `nas.lan`, Ping and/or TCP ports `22,80,443` | it answers ping; each port opens |
-| Host, Up check: TCP port | `nas.lan` and one port | the port opens or refuses (for machines that block ping) |
-| TCP port | `192.168.1.10` and `22,80,443`, or `192.168.1.10:22,80,443` | each connection opens |
-| HTTP(S) | `https://example.org` | any answer below 500, after redirects ("any answer counts"); a port that answers but is no website counts too (shown in yellow) |
-| HTTP(S), status must be 2xx | `https://example.org/health` | 200 to 299, after redirects; optionally the page must contain a text |
-| Ping | `192.168.1.10` or `nas.lan` | it answers ping |
+   Host, Up check: TCP port is for machines that block ping (Windows): one port
+   that opens or refuses counts as up.
+3. On the last field, Enter runs the checks once and shows one result line each.
+   Nothing is saved yet. Choose **Save**. A check that fails can be saved anyway
+   (**Save anyway**), for a service that is down right now. **Back** returns to
+   the fields, **Discard** saves nothing.
+4. After the very first save `little-wd` asks once how you want to be told:
+   **Set up Telegram** (next section) or **No, show here only**. Enter on the
+   second answer finishes. A failing check then shows in the list and goes to the
+   service log (`journalctl -u little-watchdog`). That is a complete way to run;
+   Telegram can be added later under `m`.
 
-On the last field, Enter runs the checks once and shows one result line each;
-nothing is saved yet. Save writes the config, Back returns to the fields, Discard
-(or Esc in the fields) leaves without a change. A check that fails can be saved
-anyway ("Save anyway"), for a service that is down right now. Esc during the
-check goes back to the fields. To change a check later, press `e` on it in the list; `d` removes it.
+The service picks up the new check within a minute, until then it reads
+`checking`. CPU, memory, disk and temperature of this machine are watched from
+the start (the group **This machine**); `e` on one changes its limit.
 
-Some machines (Windows) do not answer ping. Give a port then, for example
-`192.168.1.20:3389`.
-
-After the first check `little-wd` asks once how you want to be told: **Set up
-Telegram** (next section) or **No, show here only**, on a screen of its own after the save message. Without Telegram a failing check
-shows in the list and goes to the service log (`journalctl -u little-watchdog`). That
-is a complete way to run; Telegram can be added later under `m`.
-
-Add more checks the same way later. The screens in detail:
-[screens.md](screens.md).
+Add more checks with `a`, change one with `e`, remove one with `d`. The screens
+in detail: [screens.md](screens.md).
 
 ## 3. Telegram
 

@@ -330,8 +330,8 @@ func (m *model) maskPlan(f *form) (*plan, error) {
 	at := func(i int, err error) error { return &maskErr{i, fmt.Errorf("%s: %w", d.labels[i], err)} }
 	v := func(i int) string { return strings.TrimSpace(f.vals[i]) }
 	for i := range f.vals {
-		if strings.ContainsAny(f.vals[i], "\r\n\t") {
-			return nil, at(i, errors.New("no line breaks or tabs here"))
+		if checks.Clean(f.vals[i]) != f.vals[i] { // line breaks, tabs, ESC and other control or hidden characters
+			return nil, at(i, errors.New("no line breaks, tabs or control characters here"))
 		}
 	}
 	var ws []config.Watch
@@ -597,8 +597,8 @@ func (m *model) maskProbe(f *form) string {
 		wg.Wait()
 		m.post(func(m *model) {
 			cancel()
-			if m.dk != dForm || m.form != f || f.phase != phBusy {
-				return // Esc: back in the fields, nothing to show
+			if m.dk != dForm || m.form != f || f.phase != phBusy || f.mk.pl != pl {
+				return // Esc: back in the fields (or a newer probe runs), nothing to show
 			}
 			f.busy = nil
 			m.maskResult(f, rs)
@@ -638,7 +638,7 @@ func (m *model) maskResult(f *form, rs []checks.Result) {
 		if to := renameTo(e.spec.Shown(), e.spec.Target, pl.items[0].w.Target); to != "" {
 			k.sugg = to
 			k.note = join(k.note, fmt.Sprintf("The name %q is out of date, the check now watches %s. Save keeps the name. Rename and save uses %q as a new check; the history of %s is removed.",
-				e.spec.Shown(), pl.items[0].w.Target, to, e.spec.Shown()))
+				e.spec.Shown(), shortTarget(pl.items[0].w.Target), to, e.spec.Shown()))
 		}
 	}
 	if noPing {
@@ -708,7 +708,7 @@ func (m *model) doubles(pl *plan, edit *editTarget) string {
 			if (edit != nil && keyOf(s) == edit.key) || s.Type != it.w.Type || !sameTarget(s.Type, s.Target, it.w.Target) {
 				continue
 			}
-			out = append(out, fmt.Sprintf("%s is already watched as %q.", it.w.Target, s.Shown()))
+			out = append(out, fmt.Sprintf("%s is already watched as %q.", shortTarget(it.w.Target), s.Shown()))
 			break
 		}
 	}

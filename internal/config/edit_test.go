@@ -193,3 +193,23 @@ func TestSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+// A file that was missing at open and is there at save was made by someone else: no overwrite.
+func TestSaveRefusesAFileCreatedMeanwhile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.env")
+	f, err := OpenFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(p, []byte("TELEGRAM_TOKEN=1:secret\n"), 0o600) // someone else creates it
+	f.Set("TCP_A", "h:1")
+	if err := f.Save(); !errors.Is(err, ErrChanged) {
+		t.Fatalf("Save = %v, want ErrChanged", err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "TELEGRAM_TOKEN=1:secret\n" {
+		t.Errorf("overwritten: %q", b)
+	}
+	if _, err := os.Stat(p + ".bak"); err == nil {
+		t.Error(".bak written")
+	}
+}

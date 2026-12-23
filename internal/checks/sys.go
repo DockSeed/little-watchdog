@@ -307,7 +307,7 @@ func (c *CPU) Run(ctx context.Context) Result {
 		c.samples = c.samples[1:]
 	}
 	if len(c.samples) < 2 {
-		return Result{Status: UNKNOWN, Value: c.firstValue(now), Warm: true}
+		return Result{Status: UNKNOWN, Value: c.firstValue(now)}
 	}
 	old := c.samples[0]
 	dt := total - old.total
@@ -320,7 +320,7 @@ func (c *CPU) Run(ctx context.Context) Result {
 	label := fmt.Sprintf("%.0f%% (%s avg)", p, Compact(age))
 	switch {
 	case !full:
-		return Result{Status: UNKNOWN, Value: fmt.Sprintf("%.0f%% (%s of %s avg)", p, Compact(age), Compact(c.Window)), Warm: true}
+		return Result{Status: UNKNOWN, Value: fmt.Sprintf("%.0f%% (%s of %s avg)", p, Compact(age), Compact(c.Window))}
 	case p > c.MaxPct:
 		return Result{Status: FAIL, Detail: fmt.Sprintf("%.0f%% busy over %s, limit %g%%", p, Compact(c.Window), c.MaxPct), Value: label, Help: Help(KindCPU), Level: p, HasLevel: true}
 	case p >= c.MaxPct-10:

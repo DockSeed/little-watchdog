@@ -2,94 +2,94 @@
 
 ## [Unreleased]
 
+### Added
+
+- Add check asks first "What do you want to watch?": Host, TCP port, HTTP(S), Ping or This
+  machine. Each has a short form with only the fields it needs; the name is always optional.
+  - Host: one address with an Up check (Ping, or TCP port for a machine that blocks ping, or
+    none) and a list of TCP ports.
+  - TCP port: an address and one or more ports. `nas.lan:22,80,443` in the address makes one
+    check per port (at most 20 at once); the Host form wants the ports in their own field.
+  - HTTP(S): a web address, optionally with status must be 2xx and a text the page must contain.
+  - This machine: CPU, memory, disk and temperature on or off, and the disks to watch
+    (`DISK_PATHS`), in one form. They run from the start.
+- Probe before saving: the checks run once and show one result line each, failed ones first.
+  Only Save writes the config; Back returns to the fields, Discard (or Esc) writes nothing. A
+  failed check can be saved with Save anyway, for a service that is down right now.
+- `e` edits the check under the cursor in the same form, filled in. The same name keeps the
+  history; a new name makes a new check and the form says so first. A line with an option the
+  form cannot show (`future=1`) is not edited: the form names the line.
+- Before Save the form warns when the same target is watched already, and when an edit left a name
+  that still spells the old port or address ("Rename and save" offers the fitting one).
+- `a` on a host or on a check with an address opens the TCP port form with the address filled in.
+- Telegram is optional and offered last: after the first check, one screen asks "Set up Telegram"
+  or "No, show here only". Both are complete ways to run.
+- The details of a check with no result yet say so and when to expect one; the CPU check says
+  that its 15 minute average is being collected and when the verdict comes (about).
+
 ### Changed
 
-- Telegram is optional. Without `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` the service runs all
-  checks and writes the state as usual; alarms and all-clears go to its log
-  (`journalctl -u little-watchdog`) instead of Telegram, and nothing is sent to the Telegram API.
-  Before, it ran no check at all and only logged `TELEGRAM_TOKEN: required`. Only one of the two
-  set is logged as a warning and sends nothing either.
-- Without Telegram `little-wd` stays quiet about it: the menu says "off: alarms show here and in
-  the journal", nothing in the header, the list, the details or the bottom line. A Telegram that
-  is set up and does not work is still shown: "Telegram not reachable", "Telegram not paired" or
-  "Telegram token missing" in the header, and a Telegram line in the details.
-- After the first check of a fresh start, `little-wd` shows the save message, and after Enter
-  asks once on a screen of its own: Set up Telegram, or No, show here only. Nothing is stored for the second answer; the config file exists from then on.
-- The welcome screen no longer names Telegram. It says in two sentences what the program does.
-- The State column has three words: `OK`, `FAIL` and `checking` (no result yet, or the last try
-  failed and `FAIL` is not shown yet). The counters ("1 of 3 tries", "1 of 2 good tries") and the
-  warm-up are one sentence in the details; the header counts `N checking` and `N FAIL`. The
-  details' "Verdict" and "Recovery" lines are gone.
-- Add check has a fifth kind, This machine: CPU, memory, disk and temperature on or off, and the
-  disks (`DISK_PATHS`) in one form. The details of a machine check say it is built in.
-- `d` on a host line removes all its checks after listing them. A removed check leaves the list at
-  once, not with the service's next round.
-- Settings: Check every, Alarm after and All-clear after first; Timeout per check and State in RAM
-  under Advanced. A Check every above the CPU window says what is allowed ("at most 15m"). What the
-  service costs (RAM, CPU, disk writes) moved from the menu to a dim line in Settings.
-- The header counts what the list shows: `all OK` only when every line is `OK`, else for example
-  `5 OK, 1 checking`. The CPU check says in the details that its 15 minute average is being
-  collected and when the verdict comes (about); "could not be read" is left to a value that
-  really could not be read. The limit of a machine check reads "above 90% (15m average)", not
-  "Alarm alarm above ...".
-- The Host form says "Up check" (Ping, TCP port or none) and "Up port" instead of "Alive"; the
-  Add check kind This machine is named "This machine: built-in checks" and says it adds nothing.
-  Results of a web check with a text say "page contains ...". The Settings cost line moved under
-  the buttons. A fresh list says how to add the first check. Esc says "back" wherever it returns
-  to the previous view, and Enter on the last field of a form names what it does.
-- The pane no longer shows the kernel pressure values ("waited" table and curve). The 24 h curves
-  are headed "one bar = 40 min, highest value".
-- The result of Add check says the important note first and in shorter sentences; the Telegram and
-  dead-man's switch forms say where the token comes from and what the switch is for, instead of
-  pointing at `docs/setup.md`.
-- The first start no longer opens Add check and then Telegram on its own: Enter on the welcome
-  screen opens Add check, Esc shows the list.
-- In Add check, `host:port` without a scheme is now a TCP port check (`TCP_`, OK when the
-  connection opens) and no longer a lenient web check. `http://host:port` and addresses with a
-  path stay web checks. Several ports in one address, `nas.lan:22,80,443`, make one TCP check
-  each; the form shows one result line per check. Existing `HTTP_` lines are not changed.
-- Add check asks first "What do you want to watch?": Host, TCP port, HTTP(S) or Ping. Each has a
-  short form with only the fields it needs. A Host is one address with Ping (or "alive via TCP
-  port" for a machine that blocks ping, the `HOST_` check) and a list of TCP ports; HTTP(S) can
-  require a 2xx status and a text on the page (`contains=`). Names with several ports stay
-  `NAS 22`, `NAS 80`. At most 20 ports at once.
-- Add check no longer saves at once. The checks run once, each with a result line, and only
-  Save writes the config; Back returns to the fields, Discard writes nothing. A failed check can
-  be saved with Save anyway. After a mistake the cursor is in the field that is wrong. Enter on an
-  empty address is an error again, as the type is already chosen.
-- `e` edits the check under the cursor in the same form, filled in. The same name keeps
-  the key and so the history; a new name makes a new check and the form says so before Save. A
-  line with an option the form cannot show (`future=1`) is not edited: the form names the line.
-- `a` on a check or host with an address opens the TCP port form with the address filled in.
-- A check without a result yet says "checking, no result yet. The service runs the check within
-  1m." (the configured interval); with the service down it says so and how to start it.
+- `host:port` in Add check is now a TCP port check (`TCP_`: OK when the connection opens), no
+  longer a lenient web check. `http://host:port` and addresses with a path stay web checks.
+  Existing `HTTP_` lines are not changed.
 - `little-wd` opens on the list of checks, not on a menu. From 100 columns the list stands on the
-  left and the details of the line under the cursor on the right (they follow the cursor); the
-  masks (Add check, edit, Settings, Telegram, Dead-man's switch) and the help open in the right
-  column beside the list, not as a dialog over an empty frame. Below 100 columns, Enter,
-  `a`, `m` and `?` take the whole screen and Esc comes back. Hosts with their checks come before
-  single checks. Input fields stop at 40 columns.
-- Keys on the list: `a` add, `e` edit, `d` remove (asks first, replaces the Remove check screen),
-  `m` menu (Telegram, Dead-man's switch, Settings, Quit), `q` quit (asks first), `?` help. Esc is
-  back or close everywhere and never quits. The System checks screen is gone: this machine's
-  checks are lines of the list, `e` opens the limit with the choice Check: on or off.
-- Add check: the "Alive port" field shows only for "alive via TCP port"; the choice "nothing"
-  is "no alive check". Before Save, the form says when the same target is watched already, and
-  when an edit left a name that still spells the old port or address, with "Rename and save".
-- The screen uses the full terminal width again instead of ending at 160 columns in the middle.
+  left and the details of the line under the cursor on the right; Add check, edit, Settings,
+  Telegram, the Dead-man's switch and the help open in the right column, not as a dialog over an
+  empty frame. Below 100 columns they take the whole screen and Esc comes back. The screen uses
+  the full terminal width. Hosts with several checks are grouped above single checks.
+- Keys on the list: `a` add, `e` edit, `d` remove (asks first; on a host line it removes all its
+  checks after listing them), `m` menu, `q` quit (asks first), `?` help. Esc is back or close
+  everywhere and never quits. A removed check leaves the list at once.
+- The State column has three words: `OK`, `FAIL` and `checking` (no result yet, or the last try
+  failed and `FAIL` is not shown yet). The counters ("1 of 3 tries") are one sentence in the
+  details. The header counts what the list shows: `all OK` only when every line is `OK`, else
+  for example `5 OK, 1 checking`, and `FAIL` comes first.
+- The menu has Telegram, Dead-man's switch, Settings and Quit. Settings has Check every, Alarm
+  after and All-clear after; Timeout per check and State in RAM are under Advanced. What the
+  service costs (RAM, CPU, disk writes) moved from the menu to a dim line in Settings. A Check
+  every above the CPU window says what is allowed.
+- The first start shows a welcome screen that no longer names Telegram; Enter opens Add check,
+  Esc shows the empty list.
+- Without Telegram the service runs all checks and writes the state as usual; alarms and
+  all-clears go to its log (`journalctl -u little-watchdog`), and nothing is sent to the Telegram
+  API. Before, it ran no check at all. Only one of `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` set
+  is logged as a warning and sends nothing either.
+- Without Telegram `little-wd` stays quiet about it: the menu says "off: alarms show here and in
+  the journal", nothing in the header, list, details or bottom line. A Telegram that is set up
+  and does not work is still shown ("Telegram not reachable", "Telegram not paired", "Telegram
+  token missing").
+- Wording: "Up check" and "Up port" instead of "Alive"; "This machine: built-in checks"; results
+  of a web check with a text say "page contains ...". The result of Add check says the
+  important note first. The Telegram and Dead-man's switch forms say where the token comes from
+  and what the switch is for.
+- The pane no longer shows the kernel pressure values (the "waited" table and curve); the daemon
+  stopped sampling them. The 24 h curves are headed "one bar = 40 min, highest value". Old state
+  files load as before.
+- Saving the config also syncs the directory, so a power cut right after Save no longer loses
+  the change.
 
 ### Fixed
 
-- After a start or reload, the CPU check's warm-up values reach the state file each round (at
-  most one write per 50 s) until the window is full. Before, `little-wd` showed "first value in
-  1 min" and the start time under Checked for up to 10 minutes, because a value without verdict
-  was only written with the 10 minute refresh. With a 15 min window and a 1 min round that is 13
-  writes more per start; a running service writes as before.
-- The CPU warm-up says "first value at 17:52" instead of "first value in 1 min": the text is
-  stored and was still shown minutes later.
-- Checked in the details of a check says when the result shown is older than the daemon's last
-  round: "17:51, saved result (last round 17:54)". The keys help reads "Checked: time of the
-  saved result".
+- While the CPU check collects its average after a start or a changed CPU setting, `little-wd`
+  shows "collecting, verdict at about 09:05" instead of the stored first or partial value, which
+  is up to 10 minutes old. The state file is not written for it: a start costs no more disk
+  writes than before.
+- Checked in the details says when the result shown is older than the daemon's last round:
+  "17:51, saved result (last round 17:54)".
+- Save no longer replaces a config file that someone else created after `little-wd` had opened
+  the path while the file was missing. It says the file changed and writes nothing, as it
+  already did for a file that existed.
+- Names and addresses with control or hidden characters (ESC, bell, right-to-left marks) are
+  refused when adding a check; before, they were written to the config.
+- A check that was OK and then gives no value (the value could not be read) shows `checking`
+  with the error text, and the header no longer counts it as OK. Before, it kept showing OK.
+- In read-only and explore mode the header shows the FAIL count and "service not running" next
+  to the mode; before it showed only the mode.
+
+### Removed
+
+- The Remove check screen and the System checks screen. `d` removes; the machine checks are lines
+  of the list, and `e` on one opens its limit and Check: on or off.
 
 ## [0.6.2] - 2026-11-06
 

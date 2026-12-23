@@ -6,6 +6,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -237,4 +238,160 @@ func TestTelegramOffIsQuietBrokenIsLoud(t *testing.T) {
 	lacks(t, r.frame(), "Is the service running?")
 	r.send("\x03")
 	r.finish()
+}
+
+func TestInvalidConfigShowsTheRealErrorAndAHeaderChip(t *testing.T) {
+	p := aliveCfg(t, "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\nCPU_MAX_PCT=nonsense\n")
+	r := start(t, &App{Path: p, Size: sized})
+	r.wait("config invalid")
+	rs := check80(t, r.frame())
+	has(t, rs[0], "config invalid")
+	has(t, rs[1], "Config is invalid: config line 4: CPU_MAX_PCT: invalid value (expected")
+	has(t, r.raw(), "1;38;5;203;48;5;234m config invalid ")
+	r.send("m")
+	r.wait("Fix ")
+	has(t, r.frame(), "config line 4: CPU_MAX_PCT")
+	r.send("\x03")
+	r.finish()
+}
+
+func TestDaemonNotRunningBeatsInvalidConfigChip(t *testing.T) {
+	sf := writeState(t, ent{"tcp", "b", "OK", "open", 0, time.Time{}, time.Time{}})
+	state.Beat(sf, time.Now().Add(-time.Hour))
+	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"), Size: sized})
+	r.wait("service not running")
+	lacks(t, check80(t, r.frame())[0], "config invalid")
+	r.send("\x03")
+	r.finish()
+}
+
+// withKey adds a top-level key to the state file.
+func withKey(t *testing.T, sf, key, val string) {
+	t.Helper()
+	b, _ := os.ReadFile(sf)
+	os.WriteFile(sf, []byte(strings.TrimSuffix(string(b), "}")+`,"`+key+`":`+val+"}"), 0o600)
+}
+
+func TestConflictIsShownInMenuAndHeader(t *testing.T) {
+	for kind, want := range map[string]string{
+		"poller":  "another program uses this bot: /status does not work",
+		"unknown": "another program uses this bot: /status does not work",
+		"webhook": "a webhook is set for this bot: /status does not work",
+	} {
+		sf := writeState(t, ent{"tcp", "b", "OK", "open", 0, time.Time{}, time.Time{}})
+		withKey(t, sf, "updates", `{"conflict":"`+kind+`","since":"`+time.Now().UTC().Format(time.RFC3339)+`"}`)
+		state.Beat(sf, time.Now())
+		r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n"), Size: sized})
+		r.wait("/status not working")
+		has(t, check80(t, r.frame())[0], "/status not working")
+		has(t, r.raw(), "1;38;5;203;48;5;234m /status not working ")
+		r.send("m")
+		r.wait("one reader only")
+		has(t, r.frame(), "Telegram", want)
+		r.send("\x03")
+		r.finish()
+	}
+}
+
+func TestTestMessageOnlyClearsErrorsOlderThanItself(t *testing.T) {
+	now := time.Now()
+	s := snapshot{pending: 1}
+	s.tg = state.Telegram{Err: "timeout", ErrSince: now.Add(-20 * time.Minute), ErrAt: now.Add(-time.Minute)}
+	s.linked = now.Add(-10 * time.Minute) // after the first failure, before the latest one
+	if s.tgErr() == "" {
+		t.Fatal("a failure after the test message must stay")
+	}
+	s.linked = now
+	if s.tgErr() != "" {
+		t.Fatal("a test message after the last failure clears it")
+	}
+	s.linked = time.Time{}
+	s.pending, s.tg.ErrAt = 0, now.Add(-2*time.Hour)
+	if s.tgErr() != "" || !s.tgOld() {
+		t.Fatal("an old error with nothing waiting is no live problem")
+	}
+}
+
+// Without a readable config there is nothing to filter against: the state's service checks all show.
+func TestExploreKeepsServiceChecks(t *testing.T) {
+	down := time.Now().Add(-10 * time.Minute)
+	sf := writeState(t,
+		ent{"http", "photos", "FAIL", "connection refused", 3, down, down},
+		ent{"tcp", "dns", "OK", "port open", 0, time.Time{}, time.Time{}})
+	old := config.DefaultStateFile
+	config.DefaultStateFile = sf
+	t.Cleanup(func() { config.DefaultStateFile = old })
+	for _, md := range []mode{modeExplore, modeReadOnly, modeFull} {
+		m := headless(t, newCfg(t, "STATE_FILE="+sf+"\nHTTP_PHOTOS=http://h/\nTCP_DNS=h:53\n"))
+		m.mode, m.cached = md, false
+		m.refresh()
+		if len(m.snap.es) != 2 || m.snap.bad != 1 || m.snap.ok != 1 {
+			t.Errorf("mode %v: %d entries, %d ok, %d bad", md, len(m.snap.es), m.snap.ok, m.snap.bad)
+		}
+	}
+}
+
+// In read-only and explore mode the header keeps the mode and still says how the checks are.
+func TestHeaderChipInReadOnlyAndExplore(t *testing.T) {
+	down := time.Now().Add(-10 * time.Minute)
+	sf := writeState(t, ent{"tcp", "dns", "FAIL", "refused", 3, down, down})
+	state.Beat(sf, time.Now())
+	old := config.DefaultStateFile
+	config.DefaultStateFile = sf
+	t.Cleanup(func() { config.DefaultStateFile = old })
+	for _, c := range []struct {
+		md   mode
+		mark string
+	}{{modeReadOnly, "read-only"}, {modeExplore, "explore mode, no changes"}} {
+		m := headless(t, newCfg(t, "STATE_FILE="+sf+"\nTCP_DNS=h:53\n"))
+		m.mode, m.cached = c.md, false
+		m.refresh()
+		var b strings.Builder
+		m.render(&b)
+		head := strings.SplitN(sgrRe.ReplaceAllString(strings.TrimPrefix(b.String(), "\x1b[H"), ""), "\r\n", 2)[0]
+		if !strings.Contains(head, c.mark) || !strings.Contains(head, "1 FAIL") {
+			t.Errorf("mode %v: header %q", c.md, head)
+		}
+	}
+}
+
+// OK with no value is a read error (no verdict), unless it is the CPU warm-up.
+func TestOKWithoutValue(t *testing.T) {
+	m := headless(t, newCfg(t, ""))
+	now := time.Now()
+	for _, c := range []struct {
+		name string
+		e    state.Entry
+		word string
+		text string // in the details; "" = the usual OK text
+	}{
+		{"read error", state.Entry{Type: "temp", Reported: checks.OK, NoValue: true, Value: "open /sys/x: no such file"},
+			wordChecking, "could not be read. (open /sys/x: no such file)"},
+		{"cpu warm-up first value", state.Entry{Type: "cpu", Reported: checks.OK, NoValue: true, Value: "first value at 08:22"}, wordOK, ""},
+		{"cpu warm-up average", state.Entry{Type: "cpu", Reported: checks.OK, NoValue: true, Value: "1% (1m of 15m avg)"}, wordOK, ""},
+		{"cpu read error", state.Entry{Type: "cpu", Reported: checks.OK, NoValue: true, Value: "open /proc/stat: denied"}, wordChecking, "could not be read"},
+		{"normal", state.Entry{Type: "temp", Reported: checks.OK, Value: "33 C"}, wordOK, ""},
+	} {
+		if w, _ := m.markOf(c.e); w != c.word {
+			t.Errorf("%s: word %q, want %q", c.name, w, c.word)
+		}
+		txt := m.stateText(c.e, now)
+		if c.text != "" && !strings.Contains(txt, c.text) {
+			t.Errorf("%s: %q lacks %q", c.name, txt, c.text)
+		}
+		if c.text == "" && !strings.HasPrefix(txt, wordOK+" since") {
+			t.Errorf("%s: %q", c.name, txt)
+		}
+	}
+}
+
+func TestHeaderDoesNotCountUnreadAsOK(t *testing.T) {
+	sf := filepath.Join(t.TempDir(), "state.json")
+	j := fmt.Sprintf(`{"version":1,"checks":{"temp:temperature":{"name":"temperature","type":"temp","reported":"OK","since":%q,"value":"open /sys/x: no such file","no_value":true,"last_run":%q}}}`,
+		time.Now().Add(-time.Hour).Format(time.RFC3339), time.Now().Format(time.RFC3339))
+	os.WriteFile(sf, []byte(j), 0o600)
+	m := headless(t, newCfg(t, "STATE_FILE="+sf+"\nTEMP_MAX_C=80\n"))
+	if m.snap.good != 0 {
+		t.Errorf("good = %d, want 0 ", m.snap.good)
+	}
 }

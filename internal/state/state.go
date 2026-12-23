@@ -82,7 +82,6 @@ type Engine struct {
 	entries      map[string]*Entry
 	dirty        bool // reported state, pending or meta changed since the last write
 	cdirty       bool // only streak counters changed (written at most every counterEvery)
-	wdirty       bool // a warm-up value changed (written at most every warmEvery)
 	cAt          time.Time
 	savedAt      time.Time
 	writes       int
@@ -181,9 +180,6 @@ func (e *Engine) Observe(c checks.Check, r checks.Result, now time.Time) (msg st
 			e.dirty = true // also the first verdict after a start, so the screen drops the warm-up text
 		case en.Fails != fails0 || en.OKs != oks0 || en.NoValue != nv0 || en.Odd != odd0:
 			e.cdirty = true // a flapping check writes at most once per counterEvery
-		}
-		if r.Warm {
-			e.wdirty = true
 		}
 	}()
 

@@ -178,10 +178,10 @@ func TestFlappingWritesStayInBudget(t *testing.T) {
 	}
 }
 
-// The live case of 0.6.3~test2: a fresh start with the CPU check (15 min window, 1 min interval).
-// Each warm-up round carries a new partial average; the screen reads the file, so each must be
-// written within a minute, not at the 10 minute refresh.
-func TestCPUWarmUpIsWrittenEachMinute(t *testing.T) {
+// The CPU warm-up (15 min window, 1 min round) must cost no more disk writes than 0.6.2 did: the
+// first round, the 10 min refresh and the first verdict. Each partial average used to be written
+// (16 writes); the screen now says "being collected" instead of showing an old partial value.
+func TestCPUWarmUpWritesNoMoreThanBefore(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "stat")
 	start := time.Date(2026, 11, 6, 17, 51, 3, 0, time.Local)
 	now := start
@@ -189,28 +189,22 @@ func TestCPUWarmUpIsWrittenEachMinute(t *testing.T) {
 	e := NewEngine(1, 1)
 	e.Proc, e.Started = nil, start
 	sf := filepath.Join(t.TempDir(), "state.json")
-	for i := 0; i <= 15; i++ { // "first value at", 14 partial averages, the first verdict
+	for i := 0; i <= 16; i++ { // "first value at", 14 partial averages, the first verdict, one steady round
 		now = start.Add(time.Duration(i) * time.Minute)
 		os.WriteFile(p, []byte(fmt.Sprintf("cpu %d 0 0 %d 0 0 0 0\n", 10*i, 90*i)), 0o644)
 		e.Observe(c, c.Run(context.Background()), now)
 		if err := e.SaveIfDue(sf, now); err != nil {
 			t.Fatal(err)
 		}
-		b, _ := os.ReadFile(sf)
-		var f file
-		json.Unmarshal(b, &f)
-		if en := f.Checks["sys:cpu"]; en == nil || !en.LastRun.Equal(now) {
-			t.Fatalf("round %d (%s): file still has %+v", i, now.Format("15:04"), en)
-		}
 	}
-	if e.Writes() != 16 {
-		t.Fatal("writes:", e.Writes())
+	// rounds 0 (first write), 10 (refresh), 15 (first verdict)
+	if e.Writes() != 3 {
+		t.Fatal("writes over the warm-up:", e.Writes())
 	}
-	// steady state: back to the 10 minute refresh
-	now = now.Add(time.Minute)
-	os.WriteFile(p, []byte("cpu 160 0 0 1440 0 0 0 0\n"), 0o644)
-	e.Observe(c, c.Run(context.Background()), now)
-	if e.SaveIfDue(sf, now); e.Writes() != 16 {
-		t.Fatal("a steady CPU value was written:", e.Writes())
+	b, _ := os.ReadFile(sf)
+	var f file
+	json.Unmarshal(b, &f)
+	if en := f.Checks["sys:cpu"]; en == nil || en.NoValue {
+		t.Fatalf("the first verdict is not in the file: %+v", en)
 	}
 }

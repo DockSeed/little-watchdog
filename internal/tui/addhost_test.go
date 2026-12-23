@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DockSeed/little-watchdog/internal/checks"
 	"github.com/DockSeed/little-watchdog/internal/config"
 )
 
@@ -145,4 +146,64 @@ func TestAddSeveralPorts(t *testing.T) {
 	}
 	r.send("\x03")
 	r.finish()
+}
+
+// Control and hidden characters in any field of the mask are refused, with the field named.
+func TestMaskRefusesControlCharacters(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind int
+		keys string // opens the mask
+		idx  int
+	}{
+		{"host name", kHost, "a\r", 1}, {"tcp address", kTCP, "aj\r", 0}, {"tcp name", kTCP, "aj\r", 1},
+		{"http url", kHTTP, "aj" + "j\r", 0}, {"http name", kHTTP, "ajj\r", 1}, {"http text", kHTTP, "ajj\r", 3},
+	} {
+		for _, bad := range []string{"a\x1b[31mb", "a\x07b", "a\x7fb", "a\u0085b", "a‮b", "a\tb", "a\nb"} {
+			m := headless(t, aliveCfg(t, ""))
+			m.type_(c.keys)
+			f := m.form
+			f.vals[0] = "127.0.0.1"
+			if c.kind == kTCP || c.kind == kHTTP {
+				f.vals[0] = "127.0.0.1:80"
+			}
+			if c.kind == kHTTP {
+				f.vals[0] = "http://127.0.0.1/"
+			}
+			f.vals[c.idx] = bad
+			_, err := m.maskPlan(f)
+			if err == nil || !strings.Contains(err.Error(), f.spec.labels[c.idx]) {
+				t.Errorf("%s %q: err = %v", c.name, bad, err)
+			}
+		}
+	}
+}
+
+// The notes of the result view do not print the password of a URL.
+func TestResultNotesHideUserInfo(t *testing.T) {
+	m := headless(t, aliveCfg(t, "HTTP_OLD=https://bob:hunter2@old.example/x name=\"old.example\"\nHTTP_TWIN=https://bob:hunter2@new.example/x\n"))
+	for i := 0; i < 8 && (m.form == nil || m.form.mk == nil); i++ { // Edit the first URL check
+		m.type_("\x1bj")
+		m.type_("e")
+	}
+	f := m.form
+	if f == nil || f.mk == nil || f.mk.edit == nil {
+		t.Fatalf("no edit mask: %+v", f)
+	}
+	f.vals[0] = "https://bob:hunter2@new.example/x"
+	pl, err := m.maskPlan(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mk.pl = pl
+	m.maskResult(f, []checks.Result{{Status: checks.OK, Value: "ok"}})
+	if f.mk.note == "" {
+		t.Fatal("no note")
+	}
+	if strings.Contains(f.mk.note, "hunter2") || strings.Contains(f.mk.note, "bob") {
+		t.Errorf("note shows the user info: %s", f.mk.note)
+	}
+	if !strings.Contains(f.mk.note, "already watched") || !strings.Contains(f.mk.note, "out of date") {
+		t.Errorf("both notes expected: %s", f.mk.note)
+	}
 }

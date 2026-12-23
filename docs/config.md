@@ -31,7 +31,7 @@ the details. New here? Start with the [setup guide](setup.md).
 | `TIMEOUT` | `10s` | Longest wait per check, above `0`, up to `10m`. |
 | `HTTP_<NAME>` | | `url`, or `url contains=TEXT`. OK on 200 to 399. Options below. |
 | `TCP_<NAME>` | | `host:port` accepts a connection. Add check writes one line per port for `host:22,80`. |
-| `HOST_<NAME>` | | `host:port` answers (refused counts as alive). |
+| `HOST_<NAME>` | | `host:port` answers; a refused connection counts as up. Add check writes it for Host with Up check: TCP port. |
 | `PING_<NAME>` | | IP address or host name answers ping (ICMP echo). |
 | `DISK_PATHS` | `/` | Mount points, comma separated. |
 | `DISK_MIN_FREE_PCT` | `10` | Alarm below this free space. |
@@ -96,7 +96,8 @@ before 0.4.0 skip `PING_` lines with a warning.
 | Dead-man's switch | `DEADMAN_URL`, `DEADMAN_EVERY` |
 | `e` on a machine check | the limit, on or off, `CPU_WINDOW`, `TEMP_SENSOR` |
 | Add check (`a`), Edit (`e`), Remove (`d`) | `HTTP_` (with `mode=` and `contains=`), `TCP_`, `HOST_` (Host, Up check: TCP port), `PING_`; Edit refuses a line with an option the form cannot show; change it in the file |
-| File only | `STATE_FILE`, `TELEGRAM_API_URL`, more disks in `DISK_PATHS` |
+| Add check, This machine | the built-in checks on or off, `DISK_PATHS` |
+| File only | `STATE_FILE`, `TELEGRAM_API_URL` |
 
 ## Disk writes
 
@@ -108,9 +109,8 @@ SD cards wear out, so the service writes little to disk. Only the state file
 | Nothing happens | about every 10 minutes (144 a day) |
 | A check flaps | every 5 minutes (288 a day at worst, 144 when steady) |
 | Each alarm or all-clear | 2 more |
-| Start or reload with the CPU check | every round while its window fills (13 more at a 15 min window and 1 min round), at most one per 50 s |
 
-`little-wd` shows the measured rate in the menu's bottom line.
+`little-wd` shows the measured rate in Settings, in the dim line under the fields.
 
 - The 24 hour history for the curves lives in the state file (field
   `history`, at most about 16 KB) and is written with those writes, never on
@@ -137,7 +137,7 @@ SD cards wear out, so the service writes little to disk. Only the state file
 - A restart of the service keeps it.
 - A reboot or a stop loses the history, the "since" times and what was already
   announced. An alarm that was sent before may be sent once more.
-- The bottom line of `little-wd` then reads "state in RAM, no disk writes".
+- The dim line under the fields in Settings then reads "state in RAM, no disk writes".
 - Switching while the service runs moves the state at the next reload and
   removes the old copy.
 - A unit file from before this option has no `RuntimeDirectory=`: update the

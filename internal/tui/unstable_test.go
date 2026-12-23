@@ -125,4 +125,8 @@ func TestStateWordAndSentence(t *testing.T) {
 	if got := m.stateText(warm, now); got != want {
 		t.Errorf("warm-up with start: %q\nwant %q", got, want)
 	}
+	// the stored partial average is old by then: the list and the Result row say it is collected
+	if got, want := m.shownValue(warm, now), "collecting, verdict at about 09:05"; got != want {
+		t.Errorf("warm-up value: %q, want %q", got, want)
+	}
 }

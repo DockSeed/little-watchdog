@@ -114,7 +114,9 @@ func (m *model) refresh() {
 			}
 			s.foot, s.hist = st.Foot, st.Hist
 		}
-		s.es = inConfig(s.es, s.cfg)
+		if m.mode != modeExplore { // no config read: nothing to compare with, every entry shows
+			s.es = inConfig(s.es, s.cfg)
+		}
 	}
 	s.ok, s.bad, s.failed, s.shaky, s.odd, s.lastMsg, s.pending = 0, 0, nil, nil, nil, time.Time{}, 0
 	for _, e := range s.es {
@@ -283,6 +285,8 @@ func (m *model) stateText(e state.Entry, now time.Time) string {
 			s += fmt.Sprintf(" FAIL is shown after %d failed tries in a row.", n)
 		}
 		return s
+	case unread(e):
+		return wordChecking + ", " + m.noVerdict(e, now)
 	case e.Reported == checks.UNKNOWN:
 		t, _ := state.ShownSince(e, m.started())
 		return fmt.Sprintf("%s since %s, %s", wordChecking, clock(t, now), m.noVerdict(e, now))
@@ -290,12 +294,19 @@ func (m *model) stateText(e state.Entry, now time.Time) string {
 	return m.sinceText(e, now)
 }
 
+// warmUp: the CPU average is still being collected (NoValue, but not a read error).
+func warmUp(e state.Entry) bool {
+	return e.Type == "cpu" && (strings.HasPrefix(e.Value, "first value") || strings.HasSuffix(e.Value, " avg)"))
+}
+
+// unread: reported OK, but the last try gave no value (a read error): no verdict for now.
+func unread(e state.Entry) bool { return e.Reported == checks.OK && e.NoValue && !warmUp(e) }
+
 // noVerdict says why a check has no verdict yet. The daemon marks a warm-up only in the
 // text of the value (CPU: "first value at 08:22", "1% (1m of 15m avg)"); anything else
 // without a verdict is a value that could not be read, and the value says why.
 func (m *model) noVerdict(e state.Entry, now time.Time) string {
-	warm := e.Type == "cpu" && (strings.HasPrefix(e.Value, "first value") || strings.HasSuffix(e.Value, " avg)"))
-	if !warm {
+	if !warmUp(e) {
 		s := "no verdict: the value could not be read."
 		if e.Value != "" {
 			s += " (" + e.Value + ")"
@@ -307,12 +318,34 @@ func (m *model) noVerdict(e state.Entry, now time.Time) string {
 		return "no verdict yet: the average is being collected."
 	}
 	s := "no verdict yet: the " + every(c.CPUWindow) + " average is being collected"
-	if st := m.started(); !st.IsZero() { // the first sample is taken when the service starts
-		if at := st.Add(c.CPUWindow); at.After(now) {
-			return s + "; the verdict comes at about " + at.Local().Format("15:04") + "."
-		}
+	if at := m.verdictAt(now); !at.IsZero() {
+		return s + "; the verdict comes at about " + at.Local().Format("15:04") + "."
 	}
 	return s + "; the verdict comes within a round."
+}
+
+// verdictAt is when the CPU verdict is due: the service start plus the window (the first sample is
+// taken at the start). Zero when the start is unknown or the time has passed.
+func (m *model) verdictAt(now time.Time) time.Time {
+	if st := m.started(); !st.IsZero() && m.snap.cfg != nil {
+		if at := st.Add(m.snap.cfg.CPUWindow); at.After(now) {
+			return at
+		}
+	}
+	return time.Time{}
+}
+
+// shownValue is the value for the list and the details. The state file is not written for each
+// warm-up round (disk writes), so its partial average or "first value at" would be old: during the
+// warm-up the screen says that it is being collected instead.
+func (m *model) shownValue(e state.Entry, now time.Time) string {
+	if !e.NoValue || !warmUp(e) {
+		return e.Value
+	}
+	if at := m.verdictAt(now); !at.IsZero() {
+		return "collecting, verdict at about " + at.Local().Format("15:04")
+	}
+	return "collecting the average"
 }
 
 // entryHint is the one sentence under the list on a narrow terminal, where the details are a
@@ -335,6 +368,8 @@ func (m *model) markOf(e state.Entry) (string, sty) {
 	switch {
 	case unstable(e):
 		return wordChecking, sWarn
+	case unread(e):
+		return wordChecking, sRowDim
 	case e.Reported == checks.OK && e.Odd:
 		return wordOK, sWarn // it answers, but not as the address promised
 	case e.Reported == checks.OK:

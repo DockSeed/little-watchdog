@@ -4,14 +4,14 @@ A small watchdog for your homelab. It checks your machines and services once a
 minute and tells you when one stops answering, and again when it is back: in the
 program, and on Telegram if you set that up.
 
-![Status screen of little-wd: twelve checks, the check Photos failing](docs/images/status.png)
+![The list of little-wd: this machine and two hosts with their checks, the check Photos failing](docs/images/status.png)
 
-- **Set up in the terminal.** `little-wd` is a full-screen program: type an
-  address, done. No web interface, no open port.
+- **Set up in the terminal.** `little-wd` is a full-screen program: pick what
+  to watch, type an address, done. No web interface, no open port.
 - **Watches** pings, web pages, ports, and its own machine (disk, memory,
   temperature, CPU).
-- **Tells you** in the list and the service log, or on Telegram (optional). A dead-man's switch (Healthchecks.io) tells you
-  when the watchdog itself stops.
+- **Tells you** in the list and the service log, or on Telegram (optional). A
+  dead-man's switch (Healthchecks.io) tells you when the watchdog itself stops.
 - **Small.** One static binary, about 10 MB of RAM (measured with a handful of
   checks, 15 MB with 40). Linux with systemd.
 

@@ -46,7 +46,7 @@ func histFixture(t *testing.T) string {
 		}
 	}
 	end := time.Now().Unix() / 600
-	h := fmt.Sprintf(`"history":{"step":600,"end":%d,"checks":{"http:nextcloud":%q,"http:photos":%q},"host":{"cpu":%q,"ram":%q,"disk":%q,"temp":%q,"psi":%q}},`,
+	h := fmt.Sprintf(`"history":{"step":600,"end":%d,"checks":{"http:nextcloud":%q,"http:photos":%q},"host":{"cpu":%q,"ram":%q,"disk":%q,"temp":%q}},`,
 		end,
 		chSeries(144, func(i int) (int, int, int) { return 10, 0, 20 + i%30 }),
 		chSeries(144, func(i int) (int, int, int) {
@@ -59,7 +59,6 @@ func histFixture(t *testing.T) string {
 		hSeries(144, func(i int) (int, int) { return 500, 520 }),
 		hSeries(144, func(i int) (int, int) { return 230, 230 }),
 		hSeries(144, func(i int) (int, int) { return 400, 450 + i }),
-		hSeries(144, func(i int) (int, int) { return 5, 50 }),
 	)
 	os.WriteFile(sf, []byte(strings.Replace(read(t, sf), `{"version":1,`, `{"version":2,`+h, 1)), 0o600)
 	return cfg
@@ -99,7 +98,7 @@ func TestSparkUnits(t *testing.T) {
 }
 
 func TestStatusPanelCurves(t *testing.T) {
-	r := start(t, &App{Path: histFixture(t), Size: func() (int, int) { return 130, 40 }, Proc: fakeProc(t, true)})
+	r := start(t, &App{Path: histFixture(t), Size: func() (int, int) { return 130, 40 }, Proc: fakeProc(t)})
 	r.wait("Last 24 h, one bar = ")
 	f := r.frame()
 	rs := checkSize(t, f, 130, 40)
@@ -131,7 +130,7 @@ func TestStatusPanelCurvesSizes(t *testing.T) {
 		w, h   int
 		curves bool
 	}{{120, 40, true}, {120, 32, true}, {160, 40, true}, {120, 24, true}, {130, 18, false}} {
-		r := start(t, &App{Path: histFixture(t), Size: func() (int, int) { return c.w, c.h }, Proc: fakeProc(t, true)})
+		r := start(t, &App{Path: histFixture(t), Size: func() (int, int) { return c.w, c.h }, Proc: fakeProc(t)})
 		r.wait("load 1/5/15 min")
 		f := r.frame()
 		checkSize(t, f, c.w, c.h)
@@ -157,7 +156,7 @@ func TestPanelWithoutHistory(t *testing.T) {
 	}
 	b := strings.Replace(read(t, sf), `"step":600`, `"step":5`, 1)
 	os.WriteFile(sf, []byte(b), 0o600)
-	r := start(t, &App{Path: cfg, Size: func() (int, int) { return 130, 40 }, Proc: fakeProc(t, true)})
+	r := start(t, &App{Path: cfg, Size: func() (int, int) { return 130, 40 }, Proc: fakeProc(t)})
 	r.wait("load 1/5/15 min")
 	lacks(t, r.frame(), "Last 24 h", "peak")
 	r.send("\x03")
@@ -166,7 +165,7 @@ func TestPanelWithoutHistory(t *testing.T) {
 
 // Enter on a check shows its curves at 80x24 too.
 func TestDetailsCurves80(t *testing.T) {
-	r := start(t, &App{Path: histFixture(t), Size: sized, Proc: fakeProc(t, true)})
+	r := start(t, &App{Path: histFixture(t), Size: sized, Proc: fakeProc(t)})
 	r.wait("Services")
 	r.send("\r") // cursor on cpu
 	r.wait("Type      cpu")

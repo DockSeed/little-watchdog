@@ -5,6 +5,7 @@ package tui
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,8 +23,8 @@ func TestAddrOf(t *testing.T) {
 			t.Errorf("addrOf(%q) = %q", c.in, got)
 		}
 		// the filled-in host plus a port is an address the form takes
-		if w, err := config.Detect(addrOf(c.in) + ":8096"); err != nil || hostOf(w.Target) != c.in {
-			t.Errorf("%q:8096: %v %v", addrOf(c.in), w, err)
+		if ws, err := config.Detect(addrOf(c.in) + ":8096"); err != nil || len(ws) != 1 || hostOf(ws[0].Target) != c.in {
+			t.Errorf("%q:8096: %v %v", addrOf(c.in), ws, err)
 		}
 	}
 }
@@ -48,10 +49,10 @@ func TestAddOnAGroupFillsInTheHost(t *testing.T) {
 	waitRaw(t, r, `127\.0\.0\.1`+caretSGR+` `) // caret right after the host
 	f := r.frame()
 	check80(t, f)
-	has(t, f, "Type a port, for example :8096, or a path.")
+	has(t, f, "Type a port, for example :22, several with commas (:22,80), or a web path.")
 	r.send(port + "\rWeb two\r")
 	r.wait("Saved as Web two.")
-	if got := read(t, p); !strings.HasSuffix(got, "\nHTTP_WEB_TWO=http://127.0.0.1"+port+` name="Web two" mode=lenient`+"\n") {
+	if got := read(t, p); !strings.HasSuffix(got, "\nTCP_WEB_TWO=127.0.0.1"+port+` name="Web two"`+"\n") {
 		t.Fatalf("%q", got)
 	}
 	waitRaw(t, r, `127\.0\.0\.1`+caretSGR+` `) // ready for the next port on the same host
@@ -106,6 +107,41 @@ func TestAddFromStatusIsLockedReadOnly(t *testing.T) {
 	r.send("jja")
 	r.wait(wantGroup)
 	lacks(t, r.frame(), "Save and check")
+	r.send("\x03")
+	r.finish()
+}
+
+// host:p1,p2 saves one TCP check per port and shows one result line each.
+func TestAddSeveralPorts(t *testing.T) {
+	var ps []string
+	for range 2 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		ps = append(ps, ln.Addr().String()[strings.LastIndex(ln.Addr().String(), ":")+1:])
+	}
+	p := aliveCfg(t, "")
+	r := start(t, &App{Path: p, Size: sized})
+	r.send("j\r")
+	r.wait("Save and check")
+	r.send("127.0.0.1:" + ps[0] + ", " + ps[1] + "," + ps[0] + "\rNAS\r")
+	r.wait("Saved 2 checks.")
+	f := r.frame()
+	has(t, f, "✓ NAS "+ps[0]+": port open", "✓ NAS "+ps[1]+": port open")
+	got := read(t, p)
+	for _, want := range []string{
+		"\nTCP_NAS_" + ps[0] + "=127.0.0.1:" + ps[0] + ` name="NAS ` + ps[0] + `"` + "\n",
+		"\nTCP_NAS_" + ps[1] + "=127.0.0.1:" + ps[1] + ` name="NAS ` + ps[1] + `"` + "\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "TCP_") != 2 {
+		t.Fatalf("a port named twice is two checks:\n%s", got)
+	}
 	r.send("\x03")
 	r.finish()
 }

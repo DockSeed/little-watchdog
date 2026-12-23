@@ -13,6 +13,10 @@
   the menu, "no alarms: Telegram not set up" in the header.
 - The first start no longer opens Add check and then Telegram on its own: Enter or Esc on the
   welcome screen opens the menu, with the cursor on Add check.
+- In Add check, `host:port` without a scheme is now a TCP port check (`TCP_`, OK when the
+  connection opens) and no longer a lenient web check. `http://host:port` and addresses with a
+  path stay web checks. Several ports in one address, `nas.lan:22,80,443`, make one TCP check
+  each; the form shows one result line per check. Existing `HTTP_` lines are not changed.
 - In Add check, Enter on an empty address goes back to the menu instead of showing
   "Error: Address: type an address", also before the first save.
 - An empty Status while the service runs says "Checks are starting, the first results appear

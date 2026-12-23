@@ -757,7 +757,7 @@ func TestAddWebsiteAndQuit(t *testing.T) {
 	r.wait("Add check")
 	r.send("j\r")
 	r.wait("Save and check")
-	r.send(addr + "\rImmich Fotos ä\r")
+	r.send(web.URL + "\rImmich Fotos ä\r")
 	r.wait("Saved as Immich Fotos ä.")
 	f := r.frame()
 	has(t, f, "✓ web 200, ", "Next address, or Enter on an empty one to leave.")
@@ -793,7 +793,7 @@ func TestAddFailedIsSavedAtOnce(t *testing.T) {
 	r.send(addr + "\r\r")
 	r.wait("it shows as failing until it answers.")
 	has(t, r.frame(), "✗ connection refused", "Saved as", "Next address")
-	if got := read(t, p); !strings.Contains(got, "HTTP_127_0_0_1_") || !strings.Contains(got, "mode=lenient") {
+	if got := read(t, p); !strings.Contains(got, "TCP_127_0_0_1_") || strings.Contains(got, "HTTP_") {
 		t.Fatalf("%q", got)
 	}
 	r.send("\x03")

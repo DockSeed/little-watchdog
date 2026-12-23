@@ -417,7 +417,7 @@ func noAlarms(c *config.Config) string {
 
 var about = map[string]string{
 	"Status":            "Latest result of every check.",
-	"Add check":         "Type an address: an IP or name is pinged; with a port or a path it is watched as a website. Saved at once, then checked once.",
+	"Add check":         "Type an address: an IP or name is pinged; host:22,80 checks TCP ports; a URL is watched as a website. Saved at once, then checked once.",
 	"Remove check":      "Pick a check and remove it from the config.",
 	"System checks":     "Limits for this machine's own checks. Enter changes a limit, Space turns a check on or off.",
 	"Settings":          "How often the checks run, and after how many rounds an alarm or all-clear goes out.",
@@ -1165,7 +1165,9 @@ func (m *model) drawForm(fr *frame) (string, []kv) {
 	}
 	rows = append(rows, line("", sDlg))
 	if f.res != "" {
-		rows = append(rows, wrapRows(f.res, w-4, sDlg)...)
+		for _, l := range strings.Split(f.res, "\n") {
+			rows = append(rows, wrapRows(l, w-4, sDlg)...)
+		}
 	}
 	switch {
 	case f.err != "":

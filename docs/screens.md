@@ -43,7 +43,7 @@ until the all-clear.
 
 - Enter opens the details of a check.
 - `a` adds a check on the host of the selected line: the address starts with
-  the host, type only the port (`:8096`) and a name.
+  the host, type only the port (`:22`, or several: `:22,80`) and a name.
 
 ## Details
 
@@ -66,7 +66,8 @@ On a low terminal the curves are left out first.
 
 Type an address, optionally a name, press Enter. How each address is watched:
 [setup guide](setup.md#2-first-check). Enter saves at once, checks once and
-shows the result; the form then waits for the next address. Esc leaves.
+shows the result, one line per check; the form then waits for the next
+address. `host:22,80,443` makes one TCP check per port. Esc leaves.
 
 ## Wide terminals
 

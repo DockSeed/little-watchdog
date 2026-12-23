@@ -63,7 +63,9 @@ little-wd works out what to watch from the address:
 | You type | Watched as | OK when |
 |---|---|---|
 | `192.168.1.10` or `nas.lan` | ping | it answers ping |
-| `192.168.1.10:2283` or `https://example.org` | web, lenient | any answer below 500, after redirects; a port that answers but is no website counts too (shown in yellow) |
+| `192.168.1.10:22` | TCP port | the connection opens |
+| `192.168.1.10:22,80,443` | one TCP port check per port | each connection opens |
+| `https://example.org` or `http://192.168.1.10:2283` | web, lenient | any answer below 500, after redirects; a port that answers but is no website counts too (shown in yellow) |
 | `https://example.org/health` (with a path) | web, strict | 200 to 299, after redirects |
 
 Enter saves the address, checks it once and shows the result. An address that

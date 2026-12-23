@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -584,43 +586,58 @@ func (m *model) addForm(host string) *form {
 	if host != "" {
 		f.pre = []string{addrOf(host), ""}
 		copy(f.vals, f.pre)
-		f.kinds[0].hints = []string{"Type a port, for example :8096, or a path. Alone, " + addrOf(host) + " is pinged.", nameHint}
+		f.kinds[0].hints = []string{"Type a port, for example :22, several with commas (:22,80), or a web path. Alone, " + addrOf(host) + " is pinged.", nameHint}
 	}
 	return f
 }
 
 const (
-	addrHint = "An IP or name is pinged. With a port (host:8080) any answer counts; with a path (https://host/health) only 2xx."
+	addrHint = "An IP or name is pinged. host:22 checks that a TCP port opens, host:22,80,443 one check per port; https://host/health is a web check, only 2xx."
 	nameHint = "Optional, any text. Shown in the list and in Telegram messages."
 )
 
 // addSubmit saves the address at once, then checks it once and shows the result;
-// the form is cleared for the next address. Esc while it checks leaves, the check stays saved.
+// the form is cleared for the next address. host:22,80 makes one check per port, each
+// with its own result line. Esc while it checks leaves, the checks stay saved.
 func (m *model) addSubmit(f *form) string {
 	addr, name := strings.TrimSpace(f.vals[0]), strings.TrimSpace(f.vals[1])
-	w, err := config.Detect(addr)
+	ws, err := config.Detect(addr)
 	if err != nil {
 		return "Address: " + err.Error()
 	}
-	if name == "" {
-		name = w.Name
+	type item struct {
+		w         config.Watch
+		name, key string
+		c         checks.Check
 	}
-	key := config.FreeKey(m.file, w.Type, name)
+	items := make([]item, len(ws))
 	tmp := m.file.Clone()
-	tmp.Set(key, w.Value(name))
+	for i, w := range ws {
+		n := name
+		switch {
+		case n == "":
+			n = w.Name
+		case len(ws) > 1:
+			n += " " + w.Target[strings.LastIndex(w.Target, ":")+1:] // one name, several ports
+		}
+		key := config.FreeKey(tmp, w.Type, n)
+		tmp.Set(key, w.Value(n))
+		items[i] = item{w: w, name: n, key: key}
+	}
 	cfg, err := config.Parse(strings.NewReader(tmp.Text()))
 	if err != nil {
 		return err.Error()
 	}
-	id := w.Type + ":" + strings.ToLower(strings.TrimPrefix(key, strings.ToUpper(w.Type)+"_"))
-	var c checks.Check
+	built := map[string]checks.Check{}
 	for _, x := range checks.Build(cfg, func(string, ...any) {}) {
-		if x.ID() == id {
-			c = x
-		}
+		built[x.ID()] = x
 	}
-	if c == nil {
-		return "no check built for " + key
+	for i, it := range items {
+		it.c = built[it.w.Type+":"+strings.ToLower(strings.TrimPrefix(it.key, strings.ToUpper(it.w.Type)+"_"))]
+		if it.c == nil {
+			return "no check built for " + it.key
+		}
+		items[i] = it
 	}
 	if msg := m.addSave(tmp); msg != "" {
 		return msg
@@ -633,21 +650,54 @@ func (m *model) addSubmit(f *form) string {
 				m.post(func(*model) { panic(r) }) // re-panic on the UI goroutine so the terminal is restored
 			}
 		}()
-		r := c.Run(ctx)
+		rs := make([]checks.Result, len(items))
+		var wg sync.WaitGroup
+		for i, it := range items {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() {
+					if r := recover(); r != nil {
+						m.post(func(*model) { panic(r) })
+					}
+				}()
+				rs[i] = it.c.Run(ctx)
+			}()
+		}
+		wg.Wait()
 		m.post(func(m *model) {
 			cancel()
 			if m.dk != dForm || m.form != f || f.busy == nil {
-				return // Esc: left the form, the check is saved already
+				return // Esc: left the form, the checks are saved already
 			}
 			f.busy = nil
-			if r.Status == checks.OK {
-				m.addDone(f, m.th.g.good+" "+r.Value+". Saved as "+name+".")
-				return
+			var lines []string
+			failed := 0
+			for i, it := range items {
+				r := rs[i]
+				if r.Status == checks.OK {
+					lines = append(lines, m.th.g.good+" "+r.Value)
+				} else {
+					failed++
+					lines = append(lines, m.th.g.bad+" "+cmp.Or(r.Detail, r.Value, "no result"))
+				}
+				if len(items) > 1 {
+					lines[i] = strings.Replace(lines[i], " ", " "+it.name+": ", 1)
+				}
 			}
-			why := cmp.Or(r.Detail, r.Value, "no result")
-			res := m.th.g.bad + " " + why + ". Saved as " + name + "; it shows as failing until it answers."
-			if w.Type == "ping" && r.NoAnswer {
-				res += " Some machines (Windows) do not answer ping: add a port, for example " + net.JoinHostPort(addr, "22") + "."
+			var res string
+			switch {
+			case len(items) > 1 && failed == 0:
+				res = strings.Join(lines, "\n") + "\nSaved " + strconv.Itoa(len(items)) + " checks."
+			case len(items) > 1:
+				res = strings.Join(lines, "\n") + "\nSaved " + strconv.Itoa(len(items)) + " checks; the failing ones show as failing until they answer."
+			case failed == 0:
+				res = lines[0] + ". Saved as " + items[0].name + "."
+			default:
+				res = lines[0] + ". Saved as " + items[0].name + "; it shows as failing until it answers."
+				if items[0].w.Type == "ping" && rs[0].NoAnswer {
+					res += " Some machines (Windows) do not answer ping: add a port, for example " + net.JoinHostPort(addr, "22") + "."
+				}
 			}
 			m.addDone(f, res)
 		})

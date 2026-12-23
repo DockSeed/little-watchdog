@@ -30,7 +30,7 @@ the details. New here? Start with the [setup guide](setup.md).
 | `RECOVER_AFTER` | `2` | Good rounds before the all-clear; whole number, at least `1`. |
 | `TIMEOUT` | `10s` | Longest wait per check, above `0`, up to `10m`. |
 | `HTTP_<NAME>` | | `url`, or `url contains=TEXT`. OK on 200 to 399. Options below. |
-| `TCP_<NAME>` | | `host:port` accepts a connection. |
+| `TCP_<NAME>` | | `host:port` accepts a connection. Add check writes one line per port for `host:22,80`. |
 | `HOST_<NAME>` | | `host:port` answers (refused counts as alive). |
 | `PING_<NAME>` | | IP address or host name answers ping (ICMP echo). |
 | `DISK_PATHS` | `/` | Mount points, comma separated. |

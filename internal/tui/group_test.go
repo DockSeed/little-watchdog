@@ -74,15 +74,15 @@ func TestBuildRowsGroupsByHost(t *testing.T) {
 		{Type: "ping", Name: "nas", Target: "192.168.1.10"},
 		{Type: "ping", Name: "router", Target: "192.168.1.9"},
 		{Type: "ping", Name: "v6", Target: "fe80::1"},
-		{Type: "tcp", Name: "ssh", Target: "NAS.lan:22"}, // alone on its host
+		{Type: "tcp", Name: "ssh", Target: "192.168.1.10:22"}, // groups with the ping and web checks of its host
 		// tcp:gone is in the state only: no host, it stays with the single checks
 	}})
 	rows, ents := buildRows(es, hosts)
 	want := []string{
 		"# This machine", "cpu",
-		"# Services", "site", "gone", "ssh",
+		"# Services", "site", "gone",
 		"@ 192.168.1.9", "router web", "router",
-		"@ 192.168.1.10", "immich", "jellyfin", "nas",
+		"@ 192.168.1.10", "immich", "jellyfin", "ssh", "nas",
 		"@ fe80::1", "v6 web", "v6",
 	}
 	if got := rowText(rows, ents); !reflect.DeepEqual(got, want) {

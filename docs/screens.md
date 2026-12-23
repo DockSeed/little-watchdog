@@ -15,7 +15,7 @@ The pictures show a demo homelab, taken from little-wd 0.6.0.
 | Remove check | stop watching a check, also a system check | number of checks |
 | System checks | limits for this machine: CPU, memory, disk, temperature | how many are on |
 | Settings | check interval, alarm and all-clear rounds, timeout, state in RAM | the current values |
-| Telegram | pair a bot | linked, last message |
+| Telegram | pair a bot | linked, last message; "not set up: no alarms are sent" without a bot |
 | Dead-man's switch | Healthchecks ping URL and interval | last ping |
 | Quit | leave `little-wd` | |
 
@@ -34,7 +34,7 @@ without port or path). A host with a single check gets no extra line.
 |---|---|
 | State | `[OK]`, `[FAIL]`; `[2/3]` = 2 of 3 tries failed, no alarm yet; `[?]` = no result yet |
 | Last result | what was checked, then the time: `web 200, 41 ms`, `port open, 1 ms`, `ping answers, 3 ms` |
-| Checked | time of the last result |
+| Checked | time of the saved result; an unchanged result is saved every 10 minutes, so the details add the daemon's last round when that is later: `17:51, saved result (last round 17:54)` |
 | Since | when this state began (an OK at most since the service start) |
 
 A yellow `[OK]` answers, but not as the address promised: `port open, no
@@ -76,7 +76,7 @@ shows the result; the form then waits for the next address. Esc leaves.
 |---|---|
 | 80×24 | enough for everything, in one column |
 | from 120 columns | a panel on the right |
-| from 160 columns | nothing new; the screen stays 160 wide and sits in the middle |
+| wider | nothing new; the extra columns go to the list |
 
 The panel shows:
 

@@ -193,7 +193,7 @@ func TestICMPSum(t *testing.T) {
 
 // The name people see comes from name=, the state key from the config key.
 func TestBuildNames(t *testing.T) {
-	c, err := config.Parse(strings.NewReader("HTTP_IMMICH=http://h:1 name=\"Immich Fotos\" mode=lenient\nTCP_SSH=h:22\nPING_NAS=nas name=\"Die Kiste\"\n"), false)
+	c, err := config.Parse(strings.NewReader("HTTP_IMMICH=http://h:1 name=\"Immich Fotos\" mode=lenient\nTCP_SSH=h:22\nPING_NAS=nas name=\"Die Kiste\"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

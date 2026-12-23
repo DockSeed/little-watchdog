@@ -19,6 +19,8 @@ little\-wd \- small homelab watchdog with Telegram alarms
 .B little\-wd
 watches hosts (ping), web pages, TCP ports and the machine it runs on.
 It sends a Telegram message when a check fails and when it is back.
+Without Telegram set up the checks run all the same,
+and these messages only go to the service log.
 The watching is done by a systemd service, which runs
 .BR "little\-wd run" ;
 the other commands set it up and show what it sees.

@@ -255,7 +255,7 @@ func cmdTUI(path string) error {
 }
 
 func cmdStatus(path string) error {
-	cfg, err := config.Load(path, false)
+	cfg, err := config.Load(path)
 	if err != nil {
 		return err
 	}
@@ -280,7 +280,7 @@ func cmdStatus(path string) error {
 }
 
 func cmdCheck(path string) error {
-	cfg, err := config.Load(path, false)
+	cfg, err := config.Load(path)
 	if err != nil {
 		return err
 	}

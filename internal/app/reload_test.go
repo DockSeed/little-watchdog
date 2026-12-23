@@ -61,7 +61,7 @@ func newRL(t *testing.T, accept string, extra ...string) *rl {
 	r := &rl{t: t, api: srv.URL, state: filepath.Join(dir, "state.json"), path: filepath.Join(dir, "c.env"), buf: &bytes.Buffer{}, f: f}
 	r.write(r.body(tok, extra...))
 	sig := StatConfig(r.path)
-	cfg, err := config.Load(r.path, true)
+	cfg, err := config.Load(r.path)
 	if err != nil {
 		t.Fatal(err)
 	}

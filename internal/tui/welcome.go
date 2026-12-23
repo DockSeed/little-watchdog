@@ -46,7 +46,7 @@ func (m *model) drawWelcome(fr *frame) {
 		textW = min(fr.iw-4, 60)
 	}
 	rows = append(rows, wrap(welcomeText, textW)...)
-	rows = append(rows, "", "What should it watch first?", "Press Enter and give it an address.")
+	rows = append(rows, "", "First add a check, then Telegram.", "Press Enter to open the menu.")
 	w := textW
 	if dog {
 		w += dogMaxW + gap

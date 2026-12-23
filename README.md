@@ -30,8 +30,8 @@ sudo apt install ./little-watchdog_0.6.2_*.deb
 1. Answer `y` when the installer asks to add you to the group `little-wd`.
 2. Log out and in again. Close an SSH session completely; a new shell is not
    enough.
-3. Run `little-wd`. It greets you, asks for a first address, then sets up
-   Telegram.
+3. Run `little-wd`. It greets you and opens the menu: **Add check** for a
+   first address, then **Telegram**.
 
 Full guide, with verifying the download: [docs/setup.md](docs/setup.md).
 

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DockSeed/little-watchdog/internal/state"
 )
 
 // fakeProc is a /proc tree with load, uptime and (if psi) pressure files.
@@ -315,25 +317,46 @@ func TestFootprintInFooterNotPanel(t *testing.T) {
 	r.finish()
 }
 
-// From maxWidth on the screen ends at a fixed width and sits in the middle.
-func TestCentredWide(t *testing.T) {
+// A wide terminal is used in full: the frame and the head bar span every column.
+func TestFullWidth(t *testing.T) {
 	for _, s := range []string{"", "\r"} { // menu, Status
 		r := start(t, &App{Path: fixture(t), Size: func() (int, int) { return 200, 40 }, Proc: fakeProc(t, true)})
 		r.send(s)
 		r.wait("right now")
 		rs := checkSize(t, r.frame(), 200, 40)
-		pad := strings.Repeat(" ", 20)
-		for _, y := range []int{0, 1, 10, 34} {
-			if !strings.HasPrefix(rs[y], pad) || !strings.HasSuffix(rs[y], pad) {
-				t.Fatalf("row %d not centred: %q", y, rs[y])
-			}
+		if col(rs[1], 0) != "╭" || col(rs[1], 199) != "╮" || col(rs[35], 0) != "╰" || col(rs[35], 199) != "╯" {
+			t.Fatalf("frame not at 0..199:\n%s", r.frame())
 		}
-		if col(rs[1], 20) != "╭" || col(rs[1], 179) != "╮" || col(rs[35], 20) != "╰" {
-			t.Fatalf("frame not at 20..179:\n%s", r.frame())
+		if !strings.HasPrefix(rs[0], " little-wd") || !strings.HasSuffix(rs[0], "1 FAIL  ") {
+			t.Fatalf("head bar not over the full width: %q", rs[0])
 		}
-		has(t, rs[0], pad+" little-wd")
-		has(t, rs[0], "1 FAIL "+pad)
 		r.send("\x03")
 		r.finish()
+	}
+}
+
+// The name column grows with the width up to nameMax, and not beyond it.
+func TestNameWidthCap(t *testing.T) {
+	long := func(yield func(string)) { yield(strings.Repeat("n", 100)) }
+	for _, c := range []struct{ iw, want int }{{78, 26}, {157, 52}, {158, 52}, {238, 52}} {
+		if got := nameWidth(&frame{iw: c.iw}, long); got != c.want {
+			t.Errorf("iw %d: name column %d, want %d", c.iw, got, c.want)
+		}
+	}
+}
+
+// Checked never passes a saved result off as the latest check: the daemon saves an unchanged one
+// only every 10 min, while it runs every round.
+func TestCheckedSaysWhenTheResultIsSaved(t *testing.T) {
+	now := time.Date(2026, 11, 6, 17, 54, 30, 0, time.Local)
+	e := state.Entry{LastRun: time.Date(2026, 11, 6, 17, 51, 3, 0, time.Local)}
+	m := &model{}
+	m.snap.beat = time.Date(2026, 11, 6, 17, 54, 3, 0, time.Local)
+	if got := m.checked(e, now); got != "17:51, saved result (last round 17:54)" {
+		t.Fatal(got)
+	}
+	m.snap.beat = e.LastRun.Add(10 * time.Second) // same minute: nothing to add
+	if got := m.checked(e, now); got != "17:51" {
+		t.Fatal(got)
 	}
 }

@@ -103,6 +103,7 @@ type Engine struct {
 	entries      map[string]*Entry
 	dirty        bool // reported state, pending or meta changed since the last write
 	cdirty       bool // only streak counters changed (written at most every counterEvery)
+	wdirty       bool // a warm-up value changed (written at most every warmEvery)
 	cAt          time.Time
 	savedAt      time.Time
 	writes       int
@@ -175,10 +176,16 @@ const refreshEvery = 10 * time.Minute
 // (a flapping check); changes of the reported state and messages are written at once.
 const counterEvery = 5 * time.Minute
 
+// warmEvery is the shortest gap between two writes caused only by warm-up values (the CPU
+// window filling after a start or reload): the screen shows them, the 10 min refresh is too late.
+// Below a minute, so a 1 min round whose results come a little early still writes each round.
+const warmEvery = 50 * time.Second
+
 // SaveIfDue writes only when something that matters changed or the file is older than refreshEvery.
 func (e *Engine) SaveIfDue(path string, now time.Time) error {
 	e.mu.Lock()
-	due := e.dirty || e.savedAt.IsZero() || now.Sub(e.savedAt) >= refreshEvery || (e.cdirty && now.Sub(e.cAt) >= counterEvery)
+	due := e.dirty || e.savedAt.IsZero() || now.Sub(e.savedAt) >= refreshEvery || (e.cdirty && now.Sub(e.cAt) >= counterEvery) ||
+		(e.wdirty && now.Sub(e.savedAt) >= warmEvery)
 	e.mu.Unlock()
 	if !due {
 		return nil
@@ -210,7 +217,7 @@ func (e *Engine) save(path string, now time.Time) (rerr error) {
 	if e.cdirty {
 		e.cAt = now
 	}
-	e.dirty, e.cdirty = false, false
+	e.dirty, e.cdirty, e.wdirty = false, false, false
 	e.mu.Unlock()
 	defer func() { // any failure keeps the state dirty, so the next cycle writes again
 		if rerr != nil {
@@ -338,6 +345,9 @@ func (e *Engine) Observe(c checks.Check, r checks.Result, now time.Time) (msg st
 			e.dirty = true // also the first verdict after a start, so the screen drops the warm-up text
 		case en.Fails != fails0 || en.OKs != oks0 || en.NoValue != nv0 || en.Odd != odd0:
 			e.cdirty = true // a flapping check writes at most once per counterEvery
+		}
+		if r.Warm {
+			e.wdirty = true
 		}
 	}()
 

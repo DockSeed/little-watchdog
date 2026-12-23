@@ -32,6 +32,7 @@ type snapshot struct {
 	ents     []state.Entry
 	stale    bool // the daemon has not beaten for two intervals
 	age      time.Duration
+	beat     time.Time      // the daemon's last round, zero when it never beat
 	tg       state.Telegram // how the daemon's sends went
 	dm       state.Deadman  // how the dead-man pings went
 	linked   time.Time      // the setup's test message
@@ -80,7 +81,7 @@ func (s *snapshot) tgLast() time.Time {
 func (m *model) refresh() {
 	s := m.snap
 	if txt := m.file.Text(); !m.cached || txt != m.cfgText || (m.mode == modeExplore) != m.cfgExplore {
-		cfg, err := config.Parse(strings.NewReader(txt), false)
+		cfg, err := config.Parse(strings.NewReader(txt))
 		if m.mode == modeExplore {
 			cfg, err = config.Defaults(), nil // config unreadable: try the default state file
 		}
@@ -136,11 +137,12 @@ func (m *model) refresh() {
 	}
 	m.readFine(&s)
 	s.rows, s.ents = buildRows(s.es, hostsOf(s.cfg))
-	s.stale, s.age, s.pairing, s.linked = false, 0, false, time.Time{}
+	s.stale, s.age, s.pairing, s.linked, s.beat = false, 0, false, time.Time{}, time.Time{}
 	if s.cfg != nil {
 		s.pairing = config.PairingActive(m.file.Path, time.Now())
 		s.linked, _ = config.LinkedAt(m.file.Path)
 		s.age, s.stale = daemonAge(s.cfg, time.Now())
+		s.beat, _ = state.LastBeat(s.cfg.StateFile, config.RAMStateFile(), s.cfg.OtherStateFile())
 	}
 	m.snap = s
 }
@@ -276,6 +278,9 @@ func (m *model) entryHint(e state.Entry, now time.Time) string {
 	default:
 		s = fmt.Sprintf("%s: %s.", e.Name, m.sinceText(e, now))
 	}
+	if n := noAlarms(m.snap.cfg); n != "" {
+		return s + " " + n
+	}
 	if e.LastMsgAt.IsZero() {
 		return s + " No Telegram message yet."
 	}
@@ -372,8 +377,10 @@ func (m *model) deadmanValue(c *config.Config, now time.Time) (string, sty) {
 func (m *model) telegramValue(c *config.Config, now time.Time) (string, sty) {
 	s := &m.snap
 	switch err := s.tgErr(); {
-	case c.Token == "" || c.ChatID == 0:
-		return "not set up", sBg
+	case c.Token == "" && c.ChatID == 0:
+		return "not set up: no alarms are sent", sWarn
+	case c.TelegramGap() != "":
+		return c.TelegramGap() + " missing: no alarms are sent", sWarn
 	case s.pairing:
 		return "pairing in progress", sBg
 	case s.stale:
@@ -394,6 +401,18 @@ func (m *model) telegramValue(c *config.Config, now time.Time) (string, sty) {
 		return "linked, a send failed " + clock(s.errAt(), now) + ", none since", sWarn
 	}
 	return "linked, nothing sent yet", sBg
+}
+
+// noAlarms says that nobody is told about a failure, and why; "" when Telegram is set up.
+func noAlarms(c *config.Config) string {
+	switch gap := c.TelegramGap(); {
+	case gap == "":
+		return ""
+	case c.Token == "" && c.ChatID == 0:
+		return "No alarms are sent: Telegram is not set up."
+	default:
+		return "No alarms are sent: " + gap + " is missing."
+	}
 }
 
 var about = map[string]string{
@@ -420,13 +439,8 @@ type frame struct {
 	ih         int
 }
 
-// maxWidth is where the content ends on a wide terminal; beyond it the screen is centred.
-// 160 is the smallest width that leaves 120 to 159 columns fully used.
-const maxWidth = 160
-
 func (m *model) render(out io.Writer) {
-	termW, h := m.size()
-	w := min(termW, maxWidth)
+	w, h := m.size()
 	cv := newCanvas(w, h)
 	fr := &frame{cv: cv, th: m.th, w: cv.w, h: cv.h, bw: cv.w, bh: max(cv.h-5, 3), y: 1}
 	fr.ix, fr.iy, fr.iw, fr.ih = 1, fr.y+1, fr.bw-2, fr.bh-2
@@ -450,7 +464,7 @@ func (m *model) render(out io.Writer) {
 	case scWelcome:
 		crumb = "Welcome"
 		m.drawWelcome(fr)
-		keys = []kv{{"Enter", "continue"}, {"Esc", "skip"}}
+		keys = []kv{{"Enter", "menu"}}
 	default:
 		crumb = m.flow
 	}
@@ -481,9 +495,6 @@ func (m *model) render(out io.Writer) {
 		hint = strings.ToUpper(needGroup()[:1]) + needGroup()[1:] + "."
 	}
 	m.drawChrome(fr, crumb, hint, keys, now)
-	if termW > w {
-		cv = cv.centred(termW)
-	}
 	if f := cv.emit(m.th); f != m.last {
 		m.last = f
 		io.WriteString(out, f)
@@ -533,6 +544,8 @@ func (m *model) drawChrome(fr *frame, crumb, hint string, keys []kv, now time.Ti
 		chip, chipSt = "Dead-man ping failing", sFail
 	case len(m.snap.shaky) > 0:
 		chip, chipSt = fmt.Sprintf("%d unstable", len(m.snap.shaky)), sWarn
+	case m.snap.cfg != nil && m.snap.cfg.TelegramGap() != "":
+		chip, chipSt = "no alarms: Telegram not set up", sWarn
 	default:
 		chip, chipSt = "all OK", sOK
 	}
@@ -634,7 +647,9 @@ func (m *model) drawMenu(fr *frame) string {
 	switch it := menuItems[m.cur]; {
 	case it == "Telegram" && m.snap.up.Conflict != "" && !m.snap.stale:
 		return "Telegram hands messages to one reader only: a webhook or another program has this bot. Use one bot per machine (docs/setup.md)."
-	case it == "Telegram" && m.snap.cfg != nil && m.snap.cfg.Token != "" && m.mode == modeFull:
+	case it == "Telegram" && m.snap.cfg != nil && noAlarms(m.snap.cfg) != "":
+		return noAlarms(m.snap.cfg) + " " + about[it]
+	case it == "Telegram" && m.snap.cfg != nil && m.mode == modeFull:
 		return "Linked: " + checks.TokenFP(m.snap.cfg.Token) + ", chat " + fmt.Sprint(m.snap.cfg.ChatID) + ". " + about[it]
 	case it == "Dead-man's switch" && m.snap.cfg != nil && m.snap.cfg.DeadmanURL != "" && m.mode == modeFull:
 		return "Pinging " + checks.URLFP(m.snap.cfg.DeadmanURL) + ". " + about[it]
@@ -743,12 +758,20 @@ func (fr *frame) heads(y int, xs []int, labels []string) {
 	}
 }
 
-// nameWidth sizes the name column to the longest name, between 14 and a third of the width.
+// nameMax is the widest the name column gets: a third of the inner width at 160 columns,
+// so up to 160 nothing changes and a wider terminal gives the room to the other columns.
+const nameMax = (160 - 2) / 3
+
+// nameWidth sizes the name column to the longest name, between 14 and a third of the width,
+// at most nameMax.
 func nameWidth(fr *frame, names func(func(string))) int {
 	n := 14
 	names(func(s string) { n = max(n, len([]rune(s))+1) })
-	return min(n, max(fr.iw/3, 14))
+	return min(n, max(min(fr.iw/3, nameMax), 14))
 }
+
+// starting is the empty Status while the service runs: its first round is not written yet.
+const starting = "Checks are starting, the first results appear within a minute."
 
 // daemonDown is the hint when there is no fresh heartbeat.
 const daemonDown = "Service not running. Start it: sudo systemctl start little-watchdog"
@@ -760,10 +783,11 @@ func (m *model) drawStatus(fr *frame, now time.Time) string {
 	}
 	rows, ents := m.statusRows()
 	if len(ents) == 0 {
-		fr.put(0, 2, "No state yet. Is the service running? ("+m.snap.cfg.StateFile+")", sBg)
 		if m.snap.stale {
+			fr.put(0, 2, "No state yet. Is the service running? ("+m.snap.cfg.StateFile+")", sBg)
 			return daemonDown
 		}
+		fr.put(0, 2, starting, sBg)
 		return ""
 	}
 	m.scur = min(m.scur, len(ents)-1)
@@ -1035,7 +1059,7 @@ func (m *model) drawDetails(fr *frame, now time.Time) {
 		}
 	}
 	if !e.LastRun.IsZero() {
-		rows = append(rows, lab("Checked", clock(e.LastRun, now), sDlg))
+		rows = append(rows, lab("Checked", m.checked(e, now), sDlg))
 	}
 	tg := "no alarm so far"
 	if !e.LastMsgAt.IsZero() {
@@ -1247,7 +1271,7 @@ func (m *model) drawHelp(fr *frame) {
 	text := []drow{
 		line("State: [OK] [FAIL], [2/3] = 2 of 3 tries failed, [?] = no", sDlg),
 		line("result yet. back 1/2 = 1 of 2 good tries after a FAIL.", sDlg),
-		line("Checked: time of the last result. Since: when that state", sDlg),
+		line("Checked: time of the saved result. Since: when that state", sDlg),
 		line("began (an OK at most since the service start).", sDlg),
 		line("Changed settings apply within one round after you save.", sDlg),
 	}

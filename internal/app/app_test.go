@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/DockSeed/little-watchdog/internal/checks"
 	"github.com/DockSeed/little-watchdog/internal/clock"
 	"github.com/DockSeed/little-watchdog/internal/config"
+	"github.com/DockSeed/little-watchdog/internal/state"
 	"github.com/DockSeed/little-watchdog/internal/telegram"
 	"github.com/DockSeed/little-watchdog/internal/testfake"
 )
@@ -331,4 +333,31 @@ func (a *App) Cycle(ctx context.Context) {
 	a.Check(ctx)
 	a.Deliver(ctx)
 	a.PingDeadman(ctx)
+}
+
+// Without Telegram every check runs and the state is kept; alarms go to the log, nothing to the API.
+func TestNoTelegramLogsAlarms(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	var buf bytes.Buffer
+	a, s := newApp(t, srv.URL, "", &buf)
+	a.Cfg.Token, a.Cfg.ChatID = "", 0
+	s.fail("refused")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.Cycle(ctx)
+	a.Cycle(ctx)
+	fk.OnWait = func(time.Duration) { cancel() } // Poll waits instead of asking a bot
+	a.Poll(ctx)
+	if hits.Load() != 0 {
+		t.Fatalf("%d requests to the Telegram API", hits.Load())
+	}
+	if !regexp.MustCompile(`not sent, Telegram is not set up: ❌ http:web on testhost has been down since \d\d:\d\d: refused\.\n`).MatchString(buf.String()) {
+		t.Fatal(buf.String())
+	}
+	st, err := state.ReadAll(a.Cfg.StateFile)
+	if err != nil || len(st.Entries) != 1 || st.Entries[0].Reported != checks.FAIL || !st.Entries[0].LastMsgAt.IsZero() || len(st.Entries[0].Pending) != 0 {
+		t.Fatalf("%v %+v", err, st.Entries)
+	}
 }

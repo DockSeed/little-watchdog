@@ -4,6 +4,9 @@
 package state
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,5 +175,42 @@ func TestFlappingWritesStayInBudget(t *testing.T) {
 			t.Fatalf("%s: %d writes a day", tc.name, writes)
 		}
 		t.Logf("%s: %d writes a day", tc.name, writes)
+	}
+}
+
+// The live case of 0.6.3~test2: a fresh start with the CPU check (15 min window, 1 min interval).
+// Each warm-up round carries a new partial average; the screen reads the file, so each must be
+// written within a minute, not at the 10 minute refresh.
+func TestCPUWarmUpIsWrittenEachMinute(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "stat")
+	start := time.Date(2026, 11, 6, 17, 51, 3, 0, time.Local)
+	now := start
+	c := &checks.CPU{Path: p, MaxPct: 90, Window: 15 * time.Minute, Every: time.Minute, Now: func() time.Time { return now }}
+	e := NewEngine(1, 1)
+	e.Proc, e.Started = nil, start
+	sf := filepath.Join(t.TempDir(), "state.json")
+	for i := 0; i <= 15; i++ { // "first value at", 14 partial averages, the first verdict
+		now = start.Add(time.Duration(i) * time.Minute)
+		os.WriteFile(p, []byte(fmt.Sprintf("cpu %d 0 0 %d 0 0 0 0\n", 10*i, 90*i)), 0o644)
+		e.Observe(c, c.Run(context.Background()), now)
+		if err := e.SaveIfDue(sf, now); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(sf)
+		var f file
+		json.Unmarshal(b, &f)
+		if en := f.Checks["sys:cpu"]; en == nil || !en.LastRun.Equal(now) {
+			t.Fatalf("round %d (%s): file still has %+v", i, now.Format("15:04"), en)
+		}
+	}
+	if e.Writes() != 16 {
+		t.Fatal("writes:", e.Writes())
+	}
+	// steady state: back to the 10 minute refresh
+	now = now.Add(time.Minute)
+	os.WriteFile(p, []byte("cpu 160 0 0 1440 0 0 0 0\n"), 0o644)
+	e.Observe(c, c.Run(context.Background()), now)
+	if e.SaveIfDue(sf, now); e.Writes() != 16 {
+		t.Fatal("a steady CPU value was written:", e.Writes())
 	}
 }

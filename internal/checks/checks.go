@@ -42,6 +42,9 @@ type Result struct {
 	// or degrees C (temperature). Only valid when HasLevel is set.
 	Level    float64
 	HasLevel bool
+	// Warm: UNKNOWN while a measurement builds up (the CPU window fills). The value changes each
+	// round and the state file takes it within a minute, so the screen does not show an old one.
+	Warm bool
 }
 
 type Check interface {

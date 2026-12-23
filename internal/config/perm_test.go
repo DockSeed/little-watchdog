@@ -28,7 +28,7 @@ func TestPermWarning(t *testing.T) {
 	os.WriteFile(p, []byte("INTERVAL=60s\n"), 0o600)
 	warns := func(m os.FileMode) int {
 		os.Chmod(p, m)
-		c, err := Load(p, false)
+		c, err := Load(p)
 		if err != nil {
 			t.Fatal(err)
 		}

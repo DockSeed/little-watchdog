@@ -15,7 +15,7 @@ func TestWelcomeOnFirstStartOnly(t *testing.T) {
 	r.wait("Welcome to")
 	f := r.frame()
 	rs := check80(t, f)
-	has(t, f, "Little Watchdog", "What should it watch first?", "Enter continue", "Esc skip", "little-wd  › Welcome", "⣀")
+	has(t, f, "Little Watchdog", "First add a check, then Telegram.", "Enter menu", "little-wd  › Welcome", "⣀")
 	has(t, rs[0], "little-wd")
 	lacks(t, f, "Bot token", "Address")
 	r.send("\x03")
@@ -29,42 +29,30 @@ func TestWelcomeOnFirstStartOnly(t *testing.T) {
 	}
 }
 
-func TestWelcomeLeadsToAddressThenTelegram(t *testing.T) {
-	p := etcPath(t)
-	r := start(t, &App{Path: p, Size: sized})
-	r.wait("Welcome to")
-	r.send("\r")
-	r.wait("Save and check")
-	has(t, r.frame(), "Address")
-	r.send("127.0.0.1\r\r") // address, name; the ping may fail, the check stays saved
-	r.wait("Saved as")
-	if got := read(t, p); !strings.Contains(got, "PING_") {
-		t.Fatalf("nothing saved:\n%s", got)
+// Enter and Esc lead to the menu with the cursor on Add check; Telegram waits there, it does not follow.
+func TestWelcomeLeadsToMenu(t *testing.T) {
+	for _, key := range []string{"\r", "\x1b"} {
+		p := etcPath(t)
+		r := start(t, &App{Path: p, Size: sized})
+		r.wait("Welcome to")
+		r.send(key)
+		r.wait("Dead-man's switch")
+		has(t, r.frame(), about["Add check"][:40])
+		lacks(t, r.frame(), "Welcome to", "Bot token")
+		r.send("\r")
+		r.wait("Save and check")
+		r.send("127.0.0.1\r\r") // address, name; the ping may fail, the check stays saved
+		r.wait("Saved as")
+		if got := read(t, p); !strings.Contains(got, "PING_") {
+			t.Fatalf("nothing saved:\n%s", got)
+		}
+		r.send("\r") // empty address after a save: done, back to the menu
+		r.wait("Dead-man's switch")
+		lacks(t, r.frame(), "Error", "Bot token")
+		has(t, r.frame(), "not set up: no alarms are sent")
+		r.send("q")
+		r.finish()
 	}
-	r.send("\x1b")
-	r.wait("Bot token") // Telegram setup, as before
-	r.send("\x1b")
-	r.wait("Dead-man's switch")
-	has(t, r.frame(), "Status")
-	lacks(t, r.frame(), "Welcome to")
-	r.send("q")
-	r.finish()
-}
-
-func TestWelcomeSkipAndCancelGoToTelegram(t *testing.T) {
-	r := start(t, &App{Path: etcPath(t), Size: sized})
-	r.skipWelcome()
-	r.wait("Bot token")
-	r.send("\x03")
-	r.finish()
-	r = start(t, &App{Path: etcPath(t), Size: sized})
-	r.wait("Welcome to")
-	r.send("\r")
-	r.wait("Save and check")
-	r.send("\x1b") // Esc in the address form
-	r.wait("Bot token")
-	r.send("\x03")
-	r.finish()
 }
 
 func TestWelcomeFits80x24(t *testing.T) {
@@ -78,7 +66,7 @@ func TestWelcomeFits80x24(t *testing.T) {
 			r.wait("Little Watchdog")
 			f := r.frame()
 			rs := check80(t, f)
-			has(t, f, "Welcome to", "stops answering.", "Press Enter and give it an address.")
+			has(t, f, "Welcome to", "stops answering.", "Press Enter to open the menu.")
 			if name == "utf8" {
 				has(t, f, "⣀")
 			} else {
@@ -143,7 +131,7 @@ func TestWelcomeSmallTerminalDropsTheDog(t *testing.T) {
 	r := start(t, &App{Path: etcPath(t), Size: small})
 	r.wait("Little Watchdog")
 	lacks(t, r.frame(), "⣀")
-	has(t, r.frame(), "What should it watch first?")
+	has(t, r.frame(), "First add a check, then Telegram.")
 	r.send("\x03")
 	r.finish()
 }
@@ -169,7 +157,7 @@ func TestDogIsAsTallAsTheText(t *testing.T) {
 		if strings.Contains(l, "Welcome to") {
 			first = i
 		}
-		if strings.Contains(l, "Press Enter and give it an address.") {
+		if strings.Contains(l, "Press Enter to open the menu.") {
 			last = i
 		}
 	}

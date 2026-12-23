@@ -235,12 +235,13 @@ type cpuSample struct {
 	busy, total uint64
 }
 
-// firstValue tells when the first number will show up.
-func (c *CPU) firstValue() string {
+// firstValue tells when the first number will show up, as a clock time: the text is stored
+// and may be read later, so "in 1 min" would turn false.
+func (c *CPU) firstValue(now time.Time) string {
 	if c.Every <= 0 {
 		return "first value after the next round"
 	}
-	return "first value in " + Dur(c.Every)
+	return "first value at " + now.Add(c.Every).Local().Format("15:04")
 }
 
 // Compact renders 3m0s as 3m and 1h0m0s as 1h.
@@ -306,7 +307,7 @@ func (c *CPU) Run(ctx context.Context) Result {
 		c.samples = c.samples[1:]
 	}
 	if len(c.samples) < 2 {
-		return Result{Status: UNKNOWN, Value: c.firstValue()}
+		return Result{Status: UNKNOWN, Value: c.firstValue(now), Warm: true}
 	}
 	old := c.samples[0]
 	dt := total - old.total
@@ -319,7 +320,7 @@ func (c *CPU) Run(ctx context.Context) Result {
 	label := fmt.Sprintf("%.0f%% (%s avg)", p, Compact(age))
 	switch {
 	case !full:
-		return Result{Status: UNKNOWN, Value: fmt.Sprintf("%.0f%% (%s of %s avg)", p, Compact(age), Compact(c.Window))}
+		return Result{Status: UNKNOWN, Value: fmt.Sprintf("%.0f%% (%s of %s avg)", p, Compact(age), Compact(c.Window)), Warm: true}
 	case p > c.MaxPct:
 		return Result{Status: FAIL, Detail: fmt.Sprintf("%.0f%% busy over %s, limit %g%%", p, Compact(c.Window), c.MaxPct), Value: label, Help: Help(KindCPU), Level: p, HasLevel: true}
 	case p >= c.MaxPct-10:

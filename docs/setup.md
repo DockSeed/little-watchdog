@@ -52,7 +52,8 @@ Run `little-wd`. On the first start it greets you:
 
 ![Welcome screen: a sitting dog and "Welcome to Little Watchdog"](images/welcome.png)
 
-Press Enter and type an address. The name below it is optional: any text,
+Press Enter (or Esc) for the menu; the cursor waits on **Add check**. Press
+Enter again and type an address. The name below it is optional: any text,
 shown in the list and in Telegram.
 
 ![The Add check form with the address nas.lan:8384 and the name File sync](images/add-check.png)
@@ -67,18 +68,19 @@ little-wd works out what to watch from the address:
 
 Enter saves the address, checks it once and shows the result. An address that
 fails is saved too; the result says why. The form then waits for the next
-address. Esc leaves, also during the check; saved checks stay.
+address. Enter on an empty address, or Esc, goes back to the menu, Esc also
+during the check; saved checks stay.
 
 Some machines (Windows) do not answer ping. Give a port then, for example
 `192.168.1.20:3389`.
 
-Esc on the welcome screen skips the first check. Later, add checks with **Add
-check** in the menu. The screens in detail: [screens.md](screens.md).
+Add more checks the same way later. The screens in detail:
+[screens.md](screens.md).
 
 ## 3. Telegram
 
-On the first start, little-wd asks for a bot token as soon as you leave the
-form with Esc.
+Open **Telegram** in the menu. Until it is set up, the menu says "not set up:
+no alarms are sent".
 
 1. You need a Telegram account (free, needs a phone number) and the app on
    your phone ([telegram.org/apps](https://telegram.org/apps)). For the next
@@ -87,7 +89,7 @@ form with Esc.
 2. Open a chat with **@BotFather**, send `/newbot`, choose a name. You get a
    **token**. Keep it secret: whoever has it can send as your bot.
 3. Open a chat with your new bot and press **Start**.
-4. Paste the token into `little-wd` (later: menu, **Telegram**). It stays
+4. Paste the token into `little-wd`. It stays
    hidden; Ctrl-R shows it. Send the `/start CODE` that `little-wd` shows to
    your bot. A test message confirms the link.
 
@@ -98,6 +100,10 @@ Done. From now on:
 - After 2 good rounds in a row you get the all-clear.
 - `/status` in the chat lists all checks.
 - Messages that cannot be sent wait and go out later.
+
+Without Telegram the checks run all the same, but nobody is told. The
+menu says so next to **Telegram** ("not set up: no alarms are sent"), and
+alarms only go to the service log: `journalctl -u little-watchdog`.
 
 Change the timing under **Settings** in `little-wd`.
 

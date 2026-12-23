@@ -78,6 +78,22 @@ type Config struct {
 	Warnings []string // non-fatal findings, to be logged by the caller
 }
 
+const telegramBoth = "TELEGRAM_TOKEN and TELEGRAM_CHAT_ID"
+
+// TelegramGap names what Telegram still lacks: "" when token and chat id are both set.
+// Without either the daemon runs all the same; its alarms then go to its log only.
+func (c *Config) TelegramGap() string {
+	switch {
+	case c.Token == "" && c.ChatID == 0:
+		return telegramBoth
+	case c.Token == "":
+		return "TELEGRAM_TOKEN"
+	case c.ChatID == 0:
+		return "TELEGRAM_CHAT_ID"
+	}
+	return ""
+}
+
 // Error is a fatal config problem with location.
 type Error struct {
 	Line int
@@ -127,13 +143,13 @@ func Resolve(flagVal string) string {
 }
 
 // Load reads and parses path and warns about loose permissions.
-func Load(path string, requireTelegram bool) (*Config, error) {
+func Load(path string) (*Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	cfg, err := Parse(f, requireTelegram)
+	cfg, err := Parse(f)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +220,7 @@ func redactURL(v string) string {
 }
 
 // Parse reads the env syntax from r.
-func Parse(r io.Reader, requireTelegram bool) (*Config, error) {
+func Parse(r io.Reader) (*Config, error) {
 	c := Defaults()
 	lines := map[string]int{}
 	seen := map[string]string{} // check name -> type
@@ -422,13 +438,8 @@ func Parse(r io.Reader, requireTelegram bool) (*Config, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	if requireTelegram {
-		if c.Token == "" {
-			return nil, &Error{Key: "TELEGRAM_TOKEN", Msg: "required"}
-		}
-		if c.ChatID == 0 {
-			return nil, &Error{Key: "TELEGRAM_CHAT_ID", Msg: "required"}
-		}
+	if gap := c.TelegramGap(); gap != "" && gap != telegramBoth {
+		c.Warnings = append(c.Warnings, gap+" is missing: no alarms are sent until Telegram is set up (little-wd, Telegram)")
 	}
 	if c.StateInRAM {
 		if _, set := lines["STATE_FILE"]; set {

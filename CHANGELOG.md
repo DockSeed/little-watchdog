@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Telegram is optional. Without `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` the service runs all
+  checks and writes the state as usual; alarms and all-clears go to its log
+  (`journalctl -u little-watchdog`) instead of Telegram, and nothing is sent to the Telegram API.
+  Before, it ran no check at all and only logged `TELEGRAM_TOKEN: required`. Only one of the two
+  set is logged as a warning and sends nothing either.
+- `little-wd` says when no alarms are sent: "not set up: no alarms are sent" next to Telegram in
+  the menu, "no alarms: Telegram not set up" in the header.
+- The first start no longer opens Add check and then Telegram on its own: Enter or Esc on the
+  welcome screen opens the menu, with the cursor on Add check.
+- In Add check, Enter on an empty address goes back to the menu instead of showing
+  "Error: Address: type an address", also before the first save.
+- An empty Status while the service runs says "Checks are starting, the first results appear
+  within a minute." instead of asking whether the service runs.
+- The screen uses the full terminal width again instead of ending at 160 columns in the middle;
+  the name column stays at most 52 wide, as it was at 160 columns.
+
+### Fixed
+
+- After a start or reload, the CPU check's warm-up values reach the state file each round (at
+  most one write per 50 s) until the window is full. Before, `little-wd` showed "first value in
+  1 min" and the start time under Checked for up to 10 minutes, because a value without verdict
+  was only written with the 10 minute refresh. With a 15 min window and a 1 min round that is 13
+  writes more per start; a running service writes as before.
+- The CPU warm-up says "first value at 17:52" instead of "first value in 1 min": the text is
+  stored and was still shown minutes later.
+- Checked in the details of a check says when the result shown is older than the daemon's last
+  round: "17:51, saved result (last round 17:54)". The keys help reads "Checked: time of the
+  saved result".
+
 ## [0.6.2] - 2026-11-06
 
 ### Fixed

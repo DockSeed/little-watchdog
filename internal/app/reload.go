@@ -50,7 +50,7 @@ func (a *App) reload() {
 	if sig == a.sig {
 		return
 	}
-	nc, err := config.Load(a.Path, true)
+	nc, err := config.Load(a.Path)
 	if err != nil {
 		a.badReads++
 		a.Log.Printf("warning: config reload failed, keeping previous: %v", err)
@@ -132,6 +132,9 @@ func (a *App) apply(nc *config.Config) {
 	a.Cfg, a.Checks, a.TG, a.DM = nc, cs, tg, dm
 	a.mu.Unlock()
 	a.Log.Printf("config reloaded: %d checks, interval %s", len(cs), nc.Interval)
+	if (old.TelegramGap() == "") != (nc.TelegramGap() == "") {
+		a.telegramNote(nc)
+	}
 	if moved {
 		removeState(old.StateFile)
 	}
@@ -222,6 +225,12 @@ func (a *App) flushNotes(ctx context.Context) {
 	n := a.notes
 	a.notes = nil
 	a.mu.Unlock()
+	if a.noTelegram() {
+		for _, t := range n {
+			a.logOnly(a.late(t.text, t.at))
+		}
+		return
+	}
 	for i, t := range n {
 		err := a.send(ctx, a.late(t.text, t.at))
 		if err != nil && (!telegram.Permanent(err) || telegram.BadSetup(err)) {
@@ -246,7 +255,7 @@ func WaitConfig(ctx context.Context, path, stateFile string, l *log.Logger, poll
 	for {
 		beat(config.LenientStateFile(path, stateFile), time.Now())
 		sig := StatConfig(path) // before Load, so a change in between is not missed
-		cfg, err := config.Load(path, true)
+		cfg, err := config.Load(path)
 		if err == nil {
 			return cfg, sig, nil
 		}

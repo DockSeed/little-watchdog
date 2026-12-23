@@ -23,7 +23,7 @@ SOMETHING_ELSE=1
 `
 
 func TestParseGood(t *testing.T) {
-	c, err := Parse(strings.NewReader(good), true)
+	c, err := Parse(strings.NewReader(good))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestParseErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Parse(strings.NewReader(tt.in+"\n"), false)
+			_, err := Parse(strings.NewReader(tt.in + "\n"))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v want %q", err, tt.want)
 			}
@@ -68,20 +68,26 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
-func TestRequired(t *testing.T) {
-	if _, err := Parse(strings.NewReader("INTERVAL=60s\n"), true); err == nil || !strings.Contains(err.Error(), "TELEGRAM_TOKEN") {
-		t.Fatal(err)
+// Telegram is optional; half of it is a warning, not silence.
+func TestTelegramOptional(t *testing.T) {
+	for in, gap := range map[string]string{"INTERVAL=60s\n": telegramBoth, "TELEGRAM_TOKEN=1:a\n": "TELEGRAM_CHAT_ID",
+		"TELEGRAM_CHAT_ID=5\n": "TELEGRAM_TOKEN", "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n": ""} {
+		c, err := Parse(strings.NewReader(in))
+		if err != nil || c.TelegramGap() != gap {
+			t.Fatalf("%q: %v %q", in, err, c.TelegramGap())
+		}
+		warned := strings.Contains(strings.Join(c.Warnings, "\n"), "no alarms are sent")
+		if warned != (gap != "" && gap != telegramBoth) {
+			t.Fatalf("%q: warnings %q", in, c.Warnings)
+		}
 	}
-	if _, err := Parse(strings.NewReader("TELEGRAM_TOKEN=1:a\n"), true); err == nil || !strings.Contains(err.Error(), "TELEGRAM_CHAT_ID") {
-		t.Fatal(err)
-	}
-	if _, err := Parse(strings.NewReader(""), false); err != nil {
+	if _, err := Parse(strings.NewReader("")); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestErrorDoesNotLeakToken(t *testing.T) {
-	_, err := Parse(strings.NewReader("TELEGRAM_TOKEN=secret value\n"), false)
+	_, err := Parse(strings.NewReader("TELEGRAM_TOKEN=secret value\n"))
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatal(err)
 	}
@@ -92,7 +98,7 @@ func TestLoadPermWarning(t *testing.T) {
 	if err := writeFile(p, "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n", 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c, err := Load(p, true)
+	c, err := Load(p)
 	if err != nil || len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "readable by others") {
 		t.Fatal(err, c)
 	}
@@ -113,7 +119,7 @@ func TestResolve(t *testing.T) {
 }
 
 func TestHostCheckSwitches(t *testing.T) {
-	d, err := Parse(strings.NewReader(""), false)
+	d, err := Parse(strings.NewReader(""))
 	if err != nil || d.CPUMaxPct != 90 || d.MemMinAvail != 5 || d.TempMaxC != 85 || d.DiskMinFree != 10 || len(d.DiskPaths) != 1 {
 		t.Fatalf("defaults must stay on: %+v %v", d, err)
 	}
@@ -127,12 +133,12 @@ func TestHostCheckSwitches(t *testing.T) {
 		{"DISK_MIN_FREE_PCT=0", func(c *Config) bool { return c.DiskMinFree == 0 }},
 		{"DISK_PATHS=", func(c *Config) bool { return len(c.DiskPaths) == 0 }},
 	} {
-		got, err := Parse(strings.NewReader(c.in+"\n"), false)
+		got, err := Parse(strings.NewReader(c.in + "\n"))
 		if err != nil || !c.zero(got) {
 			t.Errorf("%s: %+v %v", c.in, got, err)
 		}
 	}
-	if _, err := Parse(strings.NewReader("CPU_MAX_PCT=101\n"), false); err == nil {
+	if _, err := Parse(strings.NewReader("CPU_MAX_PCT=101\n")); err == nil {
 		t.Error("out of range accepted")
 	}
 }
@@ -148,7 +154,7 @@ func TestErrorsNeverEchoInput(t *testing.T) {
 		"TEMP_SENSOR=SECRETXYZ", "TELEGRAM_TOKEN=SECRETXYZ",
 	}
 	for _, l := range lines {
-		_, err := Parse(strings.NewReader("\n"+l+"\n"), false)
+		_, err := Parse(strings.NewReader("\n" + l + "\n"))
 		if err == nil {
 			t.Errorf("%q accepted", l)
 			continue
@@ -160,16 +166,16 @@ func TestErrorsNeverEchoInput(t *testing.T) {
 }
 
 func TestTempSensorOnlyUnderSys(t *testing.T) {
-	if _, err := Parse(strings.NewReader("TEMP_SENSOR=/etc/shadow\n"), false); err == nil {
+	if _, err := Parse(strings.NewReader("TEMP_SENSOR=/etc/shadow\n")); err == nil {
 		t.Fatal("accepted /etc/shadow")
 	}
-	if _, err := Parse(strings.NewReader("TEMP_SENSOR=/sys/class/thermal/thermal_zone0/temp\n"), false); err != nil {
+	if _, err := Parse(strings.NewReader("TEMP_SENSOR=/sys/class/thermal/thermal_zone0/temp\n")); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestDuplicateKeyWarns(t *testing.T) {
-	c, err := Parse(strings.NewReader("INTERVAL=30s\nINTERVAL=40s\n"), false)
+	c, err := Parse(strings.NewReader("INTERVAL=30s\nINTERVAL=40s\n"))
 	if err != nil || len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "duplicate key INTERVAL") {
 		t.Fatal(err, c)
 	}
@@ -177,17 +183,17 @@ func TestDuplicateKeyWarns(t *testing.T) {
 
 func TestDeadmanEvery(t *testing.T) {
 	base := "TELEGRAM_TOKEN=1:A\nTELEGRAM_CHAT_ID=1\n"
-	c, err := Parse(strings.NewReader(base), false)
+	c, err := Parse(strings.NewReader(base))
 	if err != nil || c.DeadmanEvery != 2*time.Minute {
 		t.Fatalf("default: %v %v", c, err)
 	}
 	for _, v := range []string{"59s", "10s", "0", "-2m", "soon", ""} {
-		if _, err := Parse(strings.NewReader(base+"DEADMAN_EVERY="+v+"\n"), false); err == nil {
+		if _, err := Parse(strings.NewReader(base + "DEADMAN_EVERY=" + v + "\n")); err == nil {
 			t.Errorf("DEADMAN_EVERY=%q accepted", v)
 		}
 	}
 	for v, want := range map[string]time.Duration{"60s": time.Minute, "5m": 5 * time.Minute} {
-		c, err := Parse(strings.NewReader(base+"DEADMAN_EVERY="+v+"\n"), false)
+		c, err := Parse(strings.NewReader(base + "DEADMAN_EVERY=" + v + "\n"))
 		if err != nil || c.DeadmanEvery != want {
 			t.Errorf("%s: %v %v", v, c, err)
 		}
@@ -208,7 +214,7 @@ func TestSecretURLsNeedHTTPSExceptLoopback(t *testing.T) {
 		{"TELEGRAM_API_URL=http://127.0.0.1:9", true},
 		{"HTTP_A=http://lan.example/", true}, // checks carry no secret
 	} {
-		_, err := Parse(strings.NewReader(tt.line+"\n"), false)
+		_, err := Parse(strings.NewReader(tt.line + "\n"))
 		if (err == nil) != tt.ok {
 			t.Errorf("%s: %v", tt.line, err)
 		}
@@ -221,7 +227,7 @@ func TestTempSensorPathRestricted(t *testing.T) {
 		"/sys/devices/virtual/thermal/thermal_zone0/temp": true,
 		"/sys/kernel/debug/x":                             false, "/sys/../etc/shadow": false, "/sys/class/thermal/../../../etc/shadow": false,
 	} {
-		_, err := Parse(strings.NewReader("TEMP_SENSOR="+p+"\n"), false)
+		_, err := Parse(strings.NewReader("TEMP_SENSOR=" + p + "\n"))
 		if (err == nil) != ok {
 			t.Errorf("%s: %v", p, err)
 		}
@@ -245,14 +251,14 @@ func TestStaleAfterGrowsWithTimeoutAndChecks(t *testing.T) {
 }
 
 func TestDiskPathsAreDeduplicated(t *testing.T) {
-	c, err := Parse(strings.NewReader("DISK_PATHS=/data,/data/,/,/data/../data\n"), false)
+	c, err := Parse(strings.NewReader("DISK_PATHS=/data,/data/,/,/data/../data\n"))
 	if err != nil || len(c.DiskPaths) != 2 || c.DiskPaths[0] != "/data" || c.DiskPaths[1] != "/" {
 		t.Fatal(c.DiskPaths, err)
 	}
 }
 
 func TestCommentInsideAValueGetsAHint(t *testing.T) {
-	_, err := Parse(strings.NewReader("DEADMAN_EVERY=2m   # min 60s\n"), false)
+	_, err := Parse(strings.NewReader("DEADMAN_EVERY=2m   # min 60s\n"))
 	if err == nil || !strings.Contains(err.Error(), "comments are only allowed at the start of a line") {
 		t.Fatal(err)
 	}
@@ -303,7 +309,7 @@ func TestCheckOptions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, err := Parse(strings.NewReader(tt.in+"\n"), false)
+			c, err := Parse(strings.NewReader(tt.in + "\n"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -338,7 +344,7 @@ func TestCheckOptionErrors(t *testing.T) {
 		"PING_A=",
 		"PING_=h",
 	} {
-		if _, err := Parse(strings.NewReader(in+"\n"), false); err == nil {
+		if _, err := Parse(strings.NewReader(in + "\n")); err == nil {
 			t.Errorf("%s: no error", in)
 		}
 	}
@@ -346,7 +352,7 @@ func TestCheckOptionErrors(t *testing.T) {
 
 func TestQuote(t *testing.T) {
 	for _, v := range []string{"a b", `x"y`, `back\slash`, `"`, "Immich Fotos"} {
-		c, err := Parse(strings.NewReader("HTTP_A=http://h contains="+Quote(v)+" mode=lenient\n"), false)
+		c, err := Parse(strings.NewReader("HTTP_A=http://h contains=" + Quote(v) + " mode=lenient\n"))
 		if err != nil || c.Checks[0].Contains != v {
 			t.Errorf("%q: %v %+v", v, err, c)
 		}
@@ -355,29 +361,29 @@ func TestQuote(t *testing.T) {
 
 func TestStateInRAM(t *testing.T) {
 	t.Setenv("RUNTIME_DIRECTORY", "")
-	c, err := Parse(strings.NewReader("STATE_IN_RAM=yes\n"), false)
+	c, err := Parse(strings.NewReader("STATE_IN_RAM=yes\n"))
 	if err != nil || !c.StateInRAM || c.StateFile != "/run/little-watchdog/state.json" || len(c.Warnings) != 0 {
 		t.Fatalf("%+v %v", c, err)
 	}
 	for _, v := range []string{"no", "off", ""} {
-		if c, err = Parse(strings.NewReader("STATE_IN_RAM="+v+"\n"), false); err != nil || c.StateInRAM || c.StateFile != Defaults().StateFile {
+		if c, err = Parse(strings.NewReader("STATE_IN_RAM=" + v + "\n")); err != nil || c.StateInRAM || c.StateFile != Defaults().StateFile {
 			t.Fatalf("%q: %+v %v", v, c, err)
 		}
 	}
-	if _, err = Parse(strings.NewReader("STATE_IN_RAM=maybe\n"), false); err == nil || !strings.Contains(err.Error(), "STATE_IN_RAM") {
+	if _, err = Parse(strings.NewReader("STATE_IN_RAM=maybe\n")); err == nil || !strings.Contains(err.Error(), "STATE_IN_RAM") {
 		t.Fatalf("%v", err)
 	}
 	// the disk path stays the one STATE_FILE says; RAM mode names its own and warns about STATE_FILE
-	c, _ = Parse(strings.NewReader("STATE_FILE=/srv/s.json\n"), false)
+	c, _ = Parse(strings.NewReader("STATE_FILE=/srv/s.json\n"))
 	if c.StateFile != "/srv/s.json" || c.StateInRAM {
 		t.Fatalf("%+v", c)
 	}
-	c, _ = Parse(strings.NewReader("STATE_FILE=/srv/s.json\nSTATE_IN_RAM=yes\n"), false)
+	c, _ = Parse(strings.NewReader("STATE_FILE=/srv/s.json\nSTATE_IN_RAM=yes\n"))
 	if c.StateFile != "/run/little-watchdog/state.json" || len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "STATE_FILE is ignored") {
 		t.Fatalf("%+v", c)
 	}
 	t.Setenv("RUNTIME_DIRECTORY", "/run/x/")
-	c, _ = Parse(strings.NewReader("STATE_IN_RAM=yes\n"), false)
+	c, _ = Parse(strings.NewReader("STATE_IN_RAM=yes\n"))
 	if c.StateFile != "/run/x/state.json" {
 		t.Fatal(c.StateFile)
 	}

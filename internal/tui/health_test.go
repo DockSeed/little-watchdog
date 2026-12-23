@@ -44,7 +44,8 @@ func TestTelegramMenuValue(t *testing.T) {
 		beat                         bool
 		pair                         bool
 	}{
-		{"no token", "", "", "", "not set up", true, false},
+		{"no token", "", "", "", "not set up: no alarms are sent", true, false},
+		{"half", "", "", "TELEGRAM_TOKEN=1:a\n", "TELEGRAM_CHAT_ID missing: no alarms are sent", true, false},
 		{"pairing", "", "", "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n", "pairing in progress", true, true},
 		{"stale", "", "", "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n", "linked, service not running", false, false},
 		{"waiting", `{"err":"timeout","err_since":"` + ts + `"}`, `,"pending":["a","b"]`, "TELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\n", "2 waiting: not reachable since " + hm(ago), true, false},
@@ -184,4 +185,24 @@ func TestDeadmanMenuValueAndHeader(t *testing.T) {
 			r.finish()
 		})
 	}
+}
+
+// Without Telegram the header and the menu say that nobody is warned; a running service
+// without results yet is starting, not missing.
+func TestNoTelegramIsSaidAndServiceStarting(t *testing.T) {
+	sf := writeState(t, ent{"tcp", "b", "OK", "open", 0, time.Time{}, time.Time{}})
+	state.Beat(sf, time.Now())
+	r := start(t, &App{Path: newCfg(t, "STATE_FILE="+sf+"\nTCP_B=h:1\n"), Size: sized})
+	r.wait("no alarms: Telegram not set up")
+	r.send("jjjjj")
+	r.wait("No alarms are sent: Telegram is not set up. Set up the bot token")
+	r.send("\x03")
+	r.finish()
+	r = start(t, &App{Path: aliveCfg(t, "TCP_B=h:1\n"), Size: sized})
+	r.wait("Dead-man's switch")
+	r.send("\r")
+	r.wait(starting)
+	lacks(t, r.frame(), "Is the service running?")
+	r.send("\x03")
+	r.finish()
 }

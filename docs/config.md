@@ -12,13 +12,17 @@ the details. New here? Start with the [setup guide](setup.md).
 - Changes apply within one `INTERVAL`, or at once with
   `sudo systemctl reload little-watchdog`.
 - Example: `contrib/little-watchdog.env.example`.
+- Without `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` the checks run all the same,
+  but no alarm is sent: alarms and all-clears go to the service log only
+  (`journalctl -u little-watchdog`). With only one of the two the service logs
+  a warning and sends nothing either.
 
 ## Keys
 
 | Key | Default | Meaning |
 |---|---|---|
-| `TELEGRAM_TOKEN` | required | Bot token. |
-| `TELEGRAM_CHAT_ID` | required | Chat for messages and `/status`; negative for groups. |
+| `TELEGRAM_TOKEN` | off | Bot token. |
+| `TELEGRAM_CHAT_ID` | off | Chat for messages and `/status`; negative for groups. |
 | `DEADMAN_URL` | off | Healthchecks ping URL, `https://` (`http://` only to localhost). |
 | `DEADMAN_EVERY` | `2m` | Time between pings, at least `60s`. |
 | `INTERVAL` | `60s` | Time between rounds, at least `10s`. |
@@ -104,6 +108,7 @@ SD cards wear out, so the service writes little to disk. Only the state file
 | Nothing happens | about every 10 minutes (144 a day) |
 | A check flaps | every 5 minutes (288 a day at worst, 144 when steady) |
 | Each alarm or all-clear | 2 more |
+| Start or reload with the CPU check | every round while its window fills (13 more at a 15 min window and 1 min round), at most one per 50 s |
 
 `little-wd` shows the measured rate in the menu's bottom line.
 

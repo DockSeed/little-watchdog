@@ -95,7 +95,7 @@ func TestWatchRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _ = OpenFile(p)
-	c, err := Parse(strings.NewReader(f.Text()), false)
+	c, err := Parse(strings.NewReader(f.Text()))
 	if err != nil || len(c.Warnings) != 0 {
 		t.Fatal(err, c.Warnings)
 	}

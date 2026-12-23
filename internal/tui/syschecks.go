@@ -86,7 +86,7 @@ func (m *model) sysKey(k Key) {
 
 // sysSave writes tmp and stays on the list; only a problem opens a dialog.
 func (m *model) sysSave(tmp *config.File, note string) {
-	if _, err := config.Parse(strings.NewReader(tmp.Text()), false); err != nil {
+	if _, err := config.Parse(strings.NewReader(tmp.Text())); err != nil {
 		m.sysNote = "Not saved: " + err.Error()
 		return
 	}
@@ -145,7 +145,7 @@ func (m *model) sysForm(s sysCheck) {
 			}
 			tmp.Put(k, v)
 		}
-		if _, err := config.Parse(strings.NewReader(tmp.Text()), false); err != nil {
+		if _, err := config.Parse(strings.NewReader(tmp.Text())); err != nil {
 			return err.Error()
 		}
 		m.commit(tmp, s.name+" limit saved.")

@@ -192,9 +192,37 @@ func (a *App) chat() int64 {
 
 func (a *App) send(ctx context.Context, text string) error { return a.sendN(ctx, text, false) }
 
+// errNoTelegram: token or chat id is missing, so nothing goes to the API.
+var errNoTelegram = errors.New("telegram is not set up")
+
+// noTelegram reports whether Telegram is missing from the config in use.
+func (a *App) noTelegram() bool {
+	cfg, _, _, _ := a.cur()
+	return cfg.TelegramGap() != ""
+}
+
+// logOnly writes a message that cannot go to Telegram to the log, one line per line.
+func (a *App) logOnly(text string) {
+	for _, l := range strings.Split(telegram.Plain(text), "\n") {
+		a.Log.Printf("not sent, Telegram is not set up: %s", l)
+	}
+}
+
+// telegramNote logs once at start and on every change whether alarms reach anyone.
+func (a *App) telegramNote(cfg *config.Config) {
+	if gap := cfg.TelegramGap(); gap != "" {
+		a.Log.Printf("warning: Telegram is not set up (%s missing): no alarms are sent, they are written to this log only. Set it up in little-wd, Telegram.", gap)
+		return
+	}
+	a.Log.Printf("Telegram is set up: alarms go to chat %d", cfg.ChatID)
+}
+
 // sendN sends text to the chat (once = a single attempt) and tells the dead-man the outcome.
 func (a *App) sendN(ctx context.Context, text string, once bool) error {
-	_, _, tg, dm := a.cur()
+	cfg, _, tg, dm := a.cur()
+	if cfg.TelegramGap() != "" {
+		return errNoTelegram // callers log the text instead; an empty token never reaches the API
+	}
 	do := tg.SendMessage
 	if once {
 		do = tg.SendOnce
@@ -247,6 +275,9 @@ func (a *App) migrate(to int64) bool {
 
 // probe is the dead-man's reachability test: a real sendMessage to the chat, one attempt.
 func (a *App) probe(ctx context.Context) error {
+	if a.noTelegram() {
+		return nil // nothing is sent, so there is no failing send to report
+	}
 	_, _, _, dm := a.cur()
 	err := a.sendN(ctx, telegram.Msg(a.Host, fmt.Sprintf("Telegram is reachable again after %d failed sends.", dm.Fails())), true)
 	if errors.Is(err, telegram.ErrHeld) {
@@ -431,6 +462,13 @@ func splitLines(text string) []string {
 // flush delivers pending messages bundled; a transient failure stops it until the next round.
 func (a *App) flush(ctx context.Context) {
 	q := a.Eng.Queue()
+	if a.noTelegram() { // into the log, and off the queue without counting as sent
+		for _, m := range q {
+			a.logOnly(a.late(m.Text, m.At))
+			a.Eng.Drop(m.ID, m.Text)
+		}
+		return
+	}
 	txt := a.texts(q) // rendered once: the sizes measured are the texts sent (the late suffix cannot change in between)
 	for len(q) > 0 {
 		n := chunk(txt)
@@ -482,6 +520,9 @@ func (a *App) Run(ctx context.Context) error {
 	a.tgMu.Unlock()
 	cfg, cs, _, _ := a.cur()
 	a.Log.Printf("little-watchdog starting with %d checks, interval %s", len(cs), cfg.Interval)
+	if cfg.TelegramGap() != "" {
+		a.telegramNote(cfg)
+	}
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() {
@@ -563,7 +604,9 @@ func StartText(host string, cs []checks.Check) string {
 // sender owns all slow Telegram work so the check loop never waits for it.
 func (a *App) sender(ctx context.Context) {
 	_, cs, _, _ := a.cur()
-	a.notify(StartText(a.Host, cs)) // queued like any notice, so a failed send is retried
+	if !a.noTelegram() { // without Telegram the start line in the log says the same
+		a.notify(StartText(a.Host, cs)) // queued like any notice, so a failed send is retried
+	}
 	a.flushNotes(ctx)
 	for {
 		select {
@@ -606,6 +649,13 @@ func (a *App) Poll(ctx context.Context) {
 	var bot string // our own @name: a command for another bot in the chat is not ours
 	for ctx.Err() == nil {
 		if a.Path != "" && config.PairingActive(a.Path, a.Now()) { // the setup polls this bot right now
+			if a.Clk.Sleep(ctx, 5*time.Second) != nil {
+				return
+			}
+			tg = nil
+			continue
+		}
+		if a.noTelegram() { // no bot to ask; a reload may bring one
 			if a.Clk.Sleep(ctx, 5*time.Second) != nil {
 				return
 			}

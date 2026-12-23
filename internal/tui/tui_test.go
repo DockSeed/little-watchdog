@@ -115,11 +115,13 @@ func (r *rig) frame() string { return sgrRe.ReplaceAllString(r.raw(), "") }
 
 func (r *rig) send(s string) { r.t.Helper(); r.in.Write([]byte(s)) }
 
-// skipWelcome leaves the first-start greeting by Esc; Telegram setup follows.
-func (r *rig) skipWelcome() {
+// welcomeToTelegram leaves the first-start greeting by Esc and opens Telegram from the menu.
+func (r *rig) welcomeToTelegram() {
 	r.t.Helper()
 	r.wait("Welcome to")
 	r.send("\x1b")
+	r.wait("Dead-man's switch")
+	r.send("jjjj\r") // from Add check down to Telegram
 }
 
 func (r *rig) wait(sub string) {
@@ -508,7 +510,7 @@ func TestTelegram80(t *testing.T) { // Telegram setup
 	defer srv.Close()
 	p := etcPath(t)
 	r := start(t, &App{Path: p, APIURL: srv.URL, PollWindow: 5 * time.Minute, Size: sized})
-	r.skipWelcome()
+	r.welcomeToTelegram()
 	r.wait("Bot token")
 	check80(t, r.frame())
 	r.send(tok + "\r")
@@ -533,7 +535,7 @@ func TestTelegramWebhookDialog(t *testing.T) {
 	defer srv.Close()
 	f.Set(func(f *testfake.Telegram) { f.Webhook = "https://example.org/hook" })
 	r := start(t, &App{Path: filepath.Join(t.TempDir(), "lw.env"), APIURL: srv.URL, PollWindow: time.Minute, Size: sized})
-	r.skipWelcome()
+	r.welcomeToTelegram()
 	r.send("1:a\r")
 	r.wait("[ Delete webhook ]")
 	has(t, r.frame(), "Delete the webhook now?", "[ Cancel ]")
@@ -629,7 +631,7 @@ func TestASCIIMarks(t *testing.T) {
 	_ = f
 	r := start(t, &App{Path: filepath.Join(t.TempDir(), "lw.env"), APIURL: srv.URL, PollWindow: time.Minute, Size: sized,
 		Getenv: env("TERM", "vt100")})
-	r.skipWelcome()
+	r.welcomeToTelegram()
 	r.send("1:a\r")
 	r.wait("/start ")
 	has(t, r.frame(), "[x] 1  Bot token", "[ ] 3  Link your chat")
@@ -758,7 +760,7 @@ func TestAddWebsiteAndQuit(t *testing.T) {
 	r.send(addr + "\rImmich Fotos ä\r")
 	r.wait("Saved as Immich Fotos ä.")
 	f := r.frame()
-	has(t, f, "✓ web 200, ", "Next address, or Esc to leave.")
+	has(t, f, "✓ web 200, ", "Next address, or Enter on an empty one to leave.")
 	lacks(t, f, addr) // the form is empty for the next address
 	want := pre + "# my config\nTELEGRAM_TOKEN=1:a\nTELEGRAM_CHAT_ID=5\nHTTP_IMMICH_FOTOS_AE=" + web.URL + ` name="Immich Fotos ä" mode=lenient` + "\n"
 	if got := read(t, p); got != want {
@@ -879,7 +881,7 @@ func TestTelegramFirstRun(t *testing.T) {
 	f.Set(func(f *testfake.Telegram) { f.Webhook = "https://example.org/hook" })
 	p := etcPath(t)
 	r := start(t, &App{Path: p, APIURL: srv.URL, PollWindow: 5 * time.Second})
-	r.skipWelcome()
+	r.welcomeToTelegram()
 	r.wait("Bot token")
 	r.send(tok + "\r")
 	if strings.Contains(r.frame(), tok) {
@@ -913,7 +915,7 @@ func TestTelegramEscCancels(t *testing.T) {
 	defer srv.Close()
 	p := filepath.Join(t.TempDir(), "lw.env")
 	r := start(t, &App{Path: p, APIURL: srv.URL, PollWindow: time.Minute})
-	r.skipWelcome()
+	r.welcomeToTelegram()
 	r.send("1:a\r")
 	r.wait("Esc cancel")
 	r.send("\x1b")
@@ -1219,4 +1221,18 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(d)
 	os.Exit(code)
+}
+
+// Before anything is saved, an empty address is still a mistake: the form stays and says so.
+func TestAddEmptyLeaves(t *testing.T) {
+	r := start(t, &App{Path: aliveCfg(t, "TCP_A=h:1\n"), Size: sized})
+	r.send("j\r")
+	r.wait("Save and check")
+	r.send("\r") // Enter on the empty address: nothing to add, back to the menu
+	r.wait("Remove check")
+	if strings.Contains(r.frame(), "Error:") {
+		t.Fatalf("empty address is no error:\n%s", r.frame())
+	}
+	r.send("\x03")
+	r.finish()
 }

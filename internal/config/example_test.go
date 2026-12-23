@@ -17,7 +17,7 @@ func TestExampleConfigIsValidWithEveryLineActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	re := regexp.MustCompile(`(?m)^#([A-Z_]+=)`)
-	if _, err := Parse(strings.NewReader(re.ReplaceAllString(string(b), "$1")), true); err != nil {
+	if _, err := Parse(strings.NewReader(re.ReplaceAllString(string(b), "$1"))); err != nil {
 		t.Fatal(err)
 	}
 }

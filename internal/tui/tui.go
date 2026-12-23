@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -43,7 +44,7 @@ const (
 	scRemove
 	scSys     // limits of the own-host checks
 	scBlank   // empty frame named by flow, behind add / telegram / dead-man dialogs
-	scWelcome // first start only: greeting and dog, then the address form and Telegram
+	scWelcome // first start only: greeting and dog, then the menu
 )
 
 // dlg is the dialog on top of the screen, if any.
@@ -95,7 +96,7 @@ type form struct {
 	busy   context.CancelFunc   // set while the form's check runs; Esc calls it
 	back   screen               // where Esc and Cancel lead
 	pre    []string             // field values to start with, again after each save
-	then   func()               // runs after the form is left (first start: on to Telegram)
+	empty  bool                 // Enter with an empty field 0 closes the form (Add check: nothing to add is no mistake)
 }
 
 func (f *form) radio() int {
@@ -359,13 +360,10 @@ func (m *model) key(k Key) {
 	}
 }
 
-// welcomeKey: Enter goes on to the address form, Esc skips it; Telegram setup follows either way.
+// welcomeKey: Enter and Esc lead to the menu, with the cursor on Add check.
 func (m *model) welcomeKey(k Key) {
-	switch {
-	case k.Code == Enter:
-		m.addForm("").then = m.telegramForm
-	case isBack(k):
-		m.telegramForm()
+	if k.Code == Enter || isBack(k) {
+		m.scr, m.flow, m.cur = scMenu, "", slices.Index(menuItems, "Add check")
 	}
 }
 
@@ -548,6 +546,8 @@ func (m *model) formKey(k Key) {
 		f.kind = (f.kind + 1) % len(f.kinds)
 	case k.Code == Enter && class == 1 && fi == len(f.btns)-1:
 		m.leave(f)
+	case k.Code == Enter && f.empty && strings.TrimSpace(f.vals[0]) == "":
+		m.leave(f) // nothing (more) to add: no mistake, back to the menu
 	case k.Code == Enter && class == 0 && fi < f.nf()-1, k.Code == Enter && class == -1:
 		f.idx++
 	case k.Code == Enter:
@@ -555,12 +555,9 @@ func (m *model) formKey(k Key) {
 	}
 }
 
-// leave closes the form; first start goes on from here.
+// leave closes the form.
 func (m *model) leave(f *form) {
 	m.dk, m.scr = dNone, f.back
-	if f.then != nil {
-		f.then()
-	}
 }
 
 func (m *model) newForm(title string, kinds []kindSpec, btns []string, submit func(*form) string) *form {
@@ -582,7 +579,8 @@ func (m *model) newForm(title string, kinds []kindSpec, btns []string, submit fu
 func (m *model) addForm(host string) *form {
 	spec := kindSpec{labels: []string{"Address", "Name"}, hints: []string{addrHint, nameHint}}
 	f := m.newForm("Add check", []kindSpec{spec}, []string{"Save and check", "Cancel"}, m.addSubmit)
-	f.note = "Saved at once, then checked once."
+	f.note = "Saved at once, then checked once. Enter on an empty address leaves."
+	f.empty = true
 	if host != "" {
 		f.pre = []string{addrOf(host), ""}
 		copy(f.vals, f.pre)
@@ -610,7 +608,7 @@ func (m *model) addSubmit(f *form) string {
 	key := config.FreeKey(m.file, w.Type, name)
 	tmp := m.file.Clone()
 	tmp.Set(key, w.Value(name))
-	cfg, err := config.Parse(strings.NewReader(tmp.Text()), false)
+	cfg, err := config.Parse(strings.NewReader(tmp.Text()))
 	if err != nil {
 		return err.Error()
 	}
@@ -681,7 +679,7 @@ func (m *model) addDone(f *form, res string) {
 		f.vals[i], f.pos[i] = "", atEnd
 	}
 	copy(f.vals, f.pre)
-	f.note = "Next address, or Esc to leave."
+	f.note = "Next address, or Enter on an empty one to leave."
 }
 
 type checkRow struct {
@@ -828,7 +826,7 @@ func (m *model) deadmanForm() {
 			if !putChanged(tmp, "DEADMAN_EVERY", f.vals[1], ev) {
 				return "Every: enter a time, for example 2m"
 			}
-			if _, err := config.Parse(strings.NewReader(tmp.Text()), false); err != nil {
+			if _, err := config.Parse(strings.NewReader(tmp.Text())); err != nil {
 				return err.Error()
 			}
 			m.async(func(ctx context.Context) func(*model) {
@@ -876,11 +874,11 @@ func (m *model) settingsForm() {
 				return spec.labels[i] + ": enter a value"
 			}
 		}
-		if _, err := config.Parse(strings.NewReader(tmp.Text()), false); err != nil {
+		if _, err := config.Parse(strings.NewReader(tmp.Text())); err != nil {
 			return err.Error()
 		}
 		msg := []string{"Settings saved to " + tmp.Path + "."}
-		if now, _ := config.Parse(strings.NewReader(tmp.Text()), false); now != nil && now.StateInRAM != c.StateInRAM {
+		if now, _ := config.Parse(strings.NewReader(tmp.Text())); now != nil && now.StateInRAM != c.StateInRAM {
 			msg = append(msg, m.ramSwitchText(now.StateInRAM))
 		}
 		m.commit(tmp, msg...)

@@ -107,7 +107,8 @@ func TestCPUValueTexts(t *testing.T) {
 	now := time.Unix(1000, 0)
 	c := &CPU{Path: p, MaxPct: 90, Window: 15 * time.Minute, Every: time.Minute, Now: func() time.Time { return now }}
 	write(0, 0)
-	if r := c.Run(context.Background()); r.Value != "first value in 1 min" {
+	// a clock time, not "in 1 min": the stored text may be read much later
+	if r := c.Run(context.Background()); r.Value != "first value at "+now.Add(time.Minute).Format("15:04") || !r.Warm {
 		t.Fatal(r)
 	}
 	now = now.Add(3 * time.Minute)

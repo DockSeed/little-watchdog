@@ -115,7 +115,7 @@ func TestSetUsesLastDuplicateAndDropsTheRest(t *testing.T) {
 	if got := f.Text(); got != "TCP_A=h:1\nINTERVAL=50s\n" {
 		t.Fatalf("%q", got)
 	}
-	c, err := Parse(strings.NewReader(f.Text()), false)
+	c, err := Parse(strings.NewReader(f.Text()))
 	if err != nil || c.Interval != 50*time.Second || len(c.Warnings) != 0 {
 		t.Fatal(c, err)
 	}
@@ -175,7 +175,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if g.Text() != f.Text() || !strings.HasPrefix(g.Text(), "# keep\nINTERVAL=2m\n") || g.Has("TEMP_SENSOR") {
 		t.Fatalf("%q", g.Text())
 	}
-	c, err := Parse(strings.NewReader(g.Text()), false)
+	c, err := Parse(strings.NewReader(g.Text()))
 	if err != nil {
 		t.Fatal(err)
 	}

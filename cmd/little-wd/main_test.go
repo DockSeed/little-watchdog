@@ -134,7 +134,7 @@ func TestTuneRuntime(t *testing.T) {
 
 func TestExplainMissingConfigIsFriendly(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "none.env")
-	_, err := config.Load(p, false)
+	_, err := config.Load(p)
 	want := "no config yet at " + p + ": run little-wd to set it up"
 	if got := explain(p, err); got != want {
 		t.Fatalf("%q", got)

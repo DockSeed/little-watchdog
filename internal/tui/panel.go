@@ -273,7 +273,7 @@ func (m *model) checkBlock(now time.Time, w, n int, curves bool) (rs []prow) {
 	rs = append(rs, labRows("Result", lw, wrapAll(value, vw, n), vs)...)
 	checked := "not yet"
 	if !e.LastRun.IsZero() {
-		checked = clock(e.LastRun, now)
+		checked = m.checked(e, now)
 	}
 	rs = append(rs, labRows("Checked", lw, []string{checked}, sBg)...)
 	tg := "no message yet"
@@ -489,4 +489,17 @@ func shortTarget(t string) string {
 		s += "?..."
 	}
 	return s
+}
+
+// checked is the time of the result shown. The daemon saves an unchanged result only every
+// 10 min, so when its last round is a later minute, that is said too instead of passing the
+// saved time off as the latest check.
+func (m *model) checked(e state.Entry, now time.Time) string {
+	at := clock(e.LastRun, now)
+	if b := m.snap.beat; !m.snap.stale && b.After(e.LastRun) {
+		if last := clock(b, now); last != at {
+			return at + ", saved result (last round " + last + ")"
+		}
+	}
+	return at
 }

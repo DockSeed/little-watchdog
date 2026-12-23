@@ -436,7 +436,7 @@ func (m *model) removeCheck() {
 	name, key := s.Shown(), keyOf(s)
 	m.flow = "Remove check"
 	m.cf = &confirm{
-		title: "Remove check", btns: [2]string{"Remove", "Cancel"},
+		title: "Remove check", btns: [2]string{"Remove", "Cancel"}, idx: 1, // starts on Cancel: d Enter removes nothing
 		lines: []string{"Remove " + name + "?", "It is no longer checked or reported."},
 		answer: func(yes bool) {
 			if !yes {
@@ -466,7 +466,7 @@ func (m *model) removeHost(r lrow) {
 	}
 	m.flow = "Remove checks"
 	m.cf = &confirm{
-		title: "Remove checks", btns: [2]string{"Remove", "Cancel"},
+		title: "Remove checks", btns: [2]string{"Remove", "Cancel"}, idx: 1,
 		lines: []string{"Remove all " + plural(len(keys), "check", "checks") + " of " + r.host + "?", strings.Join(shown, ", ") + ".", "They are no longer checked or reported."},
 		answer: func(yes bool) {
 			if !yes {

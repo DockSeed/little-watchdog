@@ -335,6 +335,26 @@ func (a *App) Cycle(ctx context.Context) {
 	a.PingDeadman(ctx)
 }
 
+// Telegram off is a way to run: the start note is neutral. Half set up is a fault: it is a
+// warning, and an alarm that could not go out says which key is missing.
+func TestTelegramNoteAndHalfSetup(t *testing.T) {
+	var buf bytes.Buffer
+	a, _ := newApp(t, "http://127.0.0.1:1", "", &buf)
+	a.Cfg.Token, a.Cfg.ChatID = "", 0
+	a.telegramNote(a.Cfg)
+	if got := buf.String(); strings.Contains(got, "warning") || strings.Count(got, "\n") != 1 || !strings.HasSuffix(got, " Telegram is off: alarms and all-clears are written to this log. To get them on your phone: little-wd, m, Telegram.\n") {
+		t.Fatalf("%q", got)
+	}
+	buf.Reset()
+	a.Cfg.Token = "1:a"
+	a.telegramNote(a.Cfg)
+	a.logOnly("❌ x is down.")
+	if got := buf.String(); !strings.Contains(got, " warning: Telegram is half set up (TELEGRAM_CHAT_ID is missing)") ||
+		!strings.Contains(got, " not sent, TELEGRAM_CHAT_ID is missing: ❌ x is down.\n") {
+		t.Fatalf("%q", got)
+	}
+}
+
 // Without Telegram every check runs and the state is kept; alarms go to the log, nothing to the API.
 func TestNoTelegramLogsAlarms(t *testing.T) {
 	var hits atomic.Int32
@@ -353,7 +373,9 @@ func TestNoTelegramLogsAlarms(t *testing.T) {
 	if hits.Load() != 0 {
 		t.Fatalf("%d requests to the Telegram API", hits.Load())
 	}
-	if !regexp.MustCompile(`not sent, Telegram is not set up: ❌ http:web on testhost has been down since \d\d:\d\d: refused\.\n`).MatchString(buf.String()) {
+	// the log is where these alarms are read: the line is the alarm, with no "not sent" before it
+	if !regexp.MustCompile(`(?m)^[\d/]+ [\d:]+ ❌ http:web on testhost has been down since \d\d:\d\d: refused\.$`).MatchString(buf.String()) ||
+		strings.Contains(buf.String(), "not sent") {
 		t.Fatal(buf.String())
 	}
 	st, err := state.ReadAll(a.Cfg.StateFile)

@@ -49,6 +49,23 @@ func NewCode() (string, error) {
 	return string(b), nil
 }
 
+// TokenError is a failed first step, in words for the person who typed the token: Telegram
+// answered and refused it (Rejected), or Telegram could not be reached and the token was never
+// tried. Err is the client's error, with the token already scrubbed.
+type TokenError struct {
+	Rejected bool
+	Err      error
+}
+
+func (e *TokenError) Error() string {
+	if e.Rejected {
+		return "Telegram does not accept this token. Copy the whole token from @BotFather again."
+	}
+	return "Telegram is not reachable from this machine, so the token was not tried. Check the internet connection, then try again. (" + e.Err.Error() + ")"
+}
+
+func (e *TokenError) Unwrap() error { return e.Err }
+
 // Pair verifies the token, handles a webhook, waits for "/start CODE" and sends a test message.
 func Pair(ctx context.Context, o Options) (token string, chat int64, err error) {
 	if o.PollWindow == 0 {
@@ -74,7 +91,8 @@ func Pair(ctx context.Context, o Options) (token string, chat int64, err error) 
 	cl := telegram.New(o.APIURL, token, 15*time.Second)
 	me, err := cl.GetMe(ctx)
 	if err != nil {
-		return "", 0, fmt.Errorf("getMe failed, token wrong or Telegram unreachable: %w", err)
+		var ae *telegram.APIError
+		return "", 0, &TokenError{Rejected: errors.As(err, &ae), Err: err}
 	}
 	fmt.Fprintf(out, "Bot: @%s (%s)\n", me.Username, me.FirstName)
 	step(Step{N: 1, Done: true, Note: "accepted, bot @" + me.Username})

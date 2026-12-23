@@ -21,7 +21,13 @@
   form cannot show (`future=1`) is not edited: the form names the line.
 - Before Save the form warns when the same target is watched already, and when an edit left a name
   that still spells the old port or address ("Rename and save" offers the fitting one).
-- `a` on a host or on a check with an address opens the TCP port form with the address filled in.
+- `a` on a host or on a check with an address offers "TCP port on" that host as the first choice
+  of the list: `a` and Enter open the TCP port form with the address filled in, and every other
+  kind stays one arrow key away.
+- A Telegram setup that fails stays in its form and says in plain words whether Telegram refused
+  the token or could not be reached. The token field has the focus again, so a token pasted once
+  more is input and no longer runs as keys on the list. Before, the error was a raw "getMe
+  failed" on its own screen, and the next key led to the list.
 - Telegram is optional and offered last: after the first check, one screen asks "Set up Telegram"
   or "No, show here only". Both are complete ways to run.
 - The details of a check with no result yet say so and when to expect one; the CPU check says
@@ -40,6 +46,9 @@
 - Keys on the list: `a` add, `e` edit, `d` remove (asks first; on a host line it removes all its
   checks after listing them), `m` menu, `q` quit (asks first), `?` help. Esc is back or close
   everywhere and never quits. A removed check leaves the list at once.
+- The question before a removal starts on Cancel, for one check and for a host: `d` and Enter
+  remove nothing. It takes `y`, `n` and Enter on a button. `j` no longer answers yes: it is the key
+  that moves down in the list.
 - The State column has three words: `OK`, `FAIL` and `checking` (no result yet, or the last try
   failed and `FAIL` is not shown yet). The counters ("1 of 3 tries") are one sentence in the
   details. The header counts what the list shows: `all OK` only when every line is `OK`, else
@@ -52,8 +61,10 @@
   Esc shows the empty list.
 - Without Telegram the service runs all checks and writes the state as usual; alarms and
   all-clears go to its log (`journalctl -u little-watchdog`), and nothing is sent to the Telegram
-  API. Before, it ran no check at all. Only one of `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` set
-  is logged as a warning and sends nothing either.
+  API. Before, it ran no check at all. In the log an alarm is its own line, without "not sent"
+  before it, and the service notes once at its start "Telegram is off: alarms and all-clears are
+  written to this log". Only one of `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` set is a fault: it
+  is logged as a warning, sends nothing, and its alarm lines say which key is missing.
 - Without Telegram `little-wd` stays quiet about it: the menu says "off: alarms show here and in
   the journal", nothing in the header, list, details or bottom line. A Telegram that is set up
   and does not work is still shown ("Telegram not reachable", "Telegram not paired", "Telegram

@@ -96,6 +96,10 @@ func (c *Config) TelegramGap() string {
 	return ""
 }
 
+// TelegramOff reports that neither token nor chat id is set: Telegram is switched off, which is
+// a way to run. One of the two alone is a fault (see TelegramGap).
+func (c *Config) TelegramOff() bool { return c.Token == "" && c.ChatID == 0 }
+
 // Error is a fatal config problem with location.
 type Error struct {
 	Line int

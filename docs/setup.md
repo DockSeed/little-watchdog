@@ -100,7 +100,9 @@ leads here too). Without it the menu says "off".
 3. Open a chat with your new bot and press **Start**.
 4. Paste the token into `little-wd`. It stays
    hidden; Ctrl-R shows it. Send the `/start CODE` that `little-wd` shows to
-   your bot. A test message confirms the link.
+   your bot. A test message confirms the link. If the token is not accepted, or
+   Telegram cannot be reached from this machine, the form says which of the two
+   and waits for the token again.
 
 Done. From now on:
 

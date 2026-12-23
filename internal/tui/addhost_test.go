@@ -53,7 +53,7 @@ func listener(t *testing.T) (addr, port string) {
 	return addr, addr[strings.LastIndex(addr, ":")+1:]
 }
 
-func TestAddOnAHostFillsInTheHostAndOpensTheTCPMask(t *testing.T) {
+func TestAddOnAHostOffersItsPortFirstAndEveryKind(t *testing.T) {
 	_, port := listener(t)
 	p := groupCfg(t)
 	r := start(t, &App{Path: p, Size: sized})
@@ -65,9 +65,16 @@ func TestAddOnAHostFillsInTheHostAndOpensTheTCPMask(t *testing.T) {
 	has(t, rs[12], "OK", "dns") // alone on h: no host line
 	r.send("jjjjjj")            // memory, disk, temperature, the host, web, box
 	r.wait("box: OK")
-	r.send("a")
-	r.wait("One or more ports")
+	r.send("a") // every kind stays reachable; one more port of this host is the first choice
+	r.wait("What do you want to watch?")
 	f := r.frame()
+	check80(t, f)
+	has(t, f, "(•) TCP port on 127.0.0.1", "( ) Host", "( ) TCP port", "( ) HTTP(S)", "( ) Ping", "( ) This machine")
+	r.send("jjj\r") // Host, TCP port, HTTP(S)
+	r.wait("Page must contain")
+	r.send("\x1ba\r") // back to the list; a and Enter: the port form of this host
+	r.wait("One or more ports")
+	f = r.frame()
 	check80(t, f)
 	has(t, f, "TCP port", "127.0.0.1", "[ Check ]")
 	r.send(port + "\rWeb two\r")

@@ -218,8 +218,16 @@ func TestPairFailurePaths(t *testing.T) {
 	}
 	o := base()
 	o.ReadSecret = func(string) (string, error) { return "999:wrong", nil }
-	if _, _, err := Pair(context.Background(), o); err == nil || !strings.Contains(err.Error(), "getMe failed") {
+	var te *TokenError
+	if _, _, err := Pair(context.Background(), o); !errors.As(err, &te) || !te.Rejected ||
+		!strings.Contains(err.Error(), "does not accept this token") || strings.Contains(err.Error(), "999:wrong") {
 		t.Fatalf("wrong token: %v", err)
+	}
+	o = base()
+	o.APIURL = "http://127.0.0.1:1" // nothing listens: not the token's fault
+	if _, _, err := Pair(context.Background(), o); !errors.As(err, &te) || te.Rejected ||
+		!strings.Contains(err.Error(), "not reachable") || strings.Contains(err.Error(), tok) {
+		t.Fatalf("unreachable: %v", err)
 	}
 	o = base()
 	o.ReadSecret = func(string) (string, error) { return "", errors.New("no tty") }

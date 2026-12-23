@@ -201,20 +201,30 @@ func (a *App) noTelegram() bool {
 	return cfg.TelegramGap() != ""
 }
 
-// logOnly writes a message that cannot go to Telegram to the log, one line per line.
+// logOnly writes a message that cannot go to Telegram to the log, one line per line. With
+// Telegram off the log is where alarms are read, so the line is the message itself; with only
+// one of the two keys set it says why the message did not go out.
 func (a *App) logOnly(text string) {
+	cfg, _, _, _ := a.cur()
+	pre := ""
+	if !cfg.TelegramOff() {
+		pre = "not sent, " + cfg.TelegramGap() + " is missing: "
+	}
 	for _, l := range strings.Split(telegram.Plain(text), "\n") {
-		a.Log.Printf("not sent, Telegram is not set up: %s", l)
+		a.Log.Printf("%s%s", pre, l)
 	}
 }
 
-// telegramNote logs once at start and on every change whether alarms reach anyone.
+// telegramNote logs once at start and on every change where alarms go.
 func (a *App) telegramNote(cfg *config.Config) {
-	if gap := cfg.TelegramGap(); gap != "" {
-		a.Log.Printf("warning: Telegram is not set up (%s missing): no alarms are sent, they are written to this log only. Set it up in little-wd, Telegram.", gap)
-		return
+	switch {
+	case cfg.TelegramOff():
+		a.Log.Printf("Telegram is off: alarms and all-clears are written to this log. To get them on your phone: little-wd, m, Telegram.")
+	case cfg.TelegramGap() != "":
+		a.Log.Printf("warning: Telegram is half set up (%s is missing): alarms are not sent, they are written to this log. Finish it in little-wd, m, Telegram.", cfg.TelegramGap())
+	default:
+		a.Log.Printf("Telegram is set up: alarms go to chat %d", cfg.ChatID)
 	}
-	a.Log.Printf("Telegram is set up: alarms go to chat %d", cfg.ChatID)
 }
 
 // sendN sends text to the chat (once = a single attempt) and tells the dead-man the outcome.

@@ -388,16 +388,16 @@ func TestRemoveConfirm80(t *testing.T) { // d asks first, in the view, not over 
 	has(t, rs[0], "Status › Remove check")
 	has(t, f, "It is no longer checked or reported.", "[ Remove ]  [ Cancel ]")
 	has(t, rs[23], "Tab next button", "Enter choose", "Esc cancel")
-	r.send("\t\r") // Cancel
+	r.send("\r") // the dialog starts on Cancel: d Enter removes nothing
 	r.waitNot("Remove photos?")
-	if !strings.Contains(read(t, p), "HTTP_PHOTOS") {
-		t.Fatal("removed without asking")
+	if has(t, r.frame(), "Last result"); !strings.Contains(read(t, p), "HTTP_PHOTOS") {
+		t.Fatal("Enter on the fresh dialog removed the check")
 	}
 	r.send("d\x1b") // Esc answers no, too
 	r.waitNot("Remove photos?")
 	r.send("d")
 	r.wait("Remove photos?")
-	r.send("\r")
+	r.send("\t\r") // Tab to Remove
 	r.wait("Removed photos.")
 	if strings.Contains(read(t, p), "HTTP_PHOTOS") {
 		t.Fatal(read(t, p))
@@ -801,6 +801,11 @@ func TestRemoveCheck(t *testing.T) {
 	r.waitNot("Remove b?")
 	r.send("d")
 	r.wait("Remove b?")
+	r.send("jJ") // j moves in the list: it must not answer yes here
+	time.Sleep(100 * time.Millisecond)
+	if has(t, r.frame(), "Remove b?"); !strings.Contains(read(t, p), "TCP_B") {
+		t.Fatal("j removed the check")
+	}
 	r.send("y")
 	r.wait("applies it within 1m")
 	if got := read(t, p); got != pre+"# keep\nHTTP_A=http://a.example/\n" {
@@ -828,6 +833,13 @@ func TestRemovedCheckLeavesAtOnce(t *testing.T) {
 	r.send("jjjjd") // cpu, memory, disk, temperature, then the host line nas (3 checks)
 	r.wait("Remove all 3 checks of nas?")
 	has(t, flat(r.frame()), "dns, ssh, web.")
+	r.send("\r") // a host starts on Cancel too
+	r.waitNot("Remove all 3 checks of nas?")
+	if has(t, r.frame(), "Last result"); !strings.Contains(read(t, p), "TCP_DNS") {
+		t.Fatal("Enter on the fresh dialog removed the host")
+	}
+	r.send("d")
+	r.wait("Remove all 3 checks of nas?")
 	r.send("y")
 	r.wait("Removed 3 checks of nas.")
 	if got := read(t, p); strings.Contains(got, "TCP_") || !strings.Contains(got, "HTTP_PHOTOS") {
@@ -913,6 +925,49 @@ func TestTelegramFirstRun(t *testing.T) {
 	r.send("x")
 	r.wait("Last result")
 	r.send("\x03")
+	r.finish()
+}
+
+// A token Telegram refuses, or a Telegram that cannot be reached, is said in the form: the
+// token field has the focus again, so what is typed or pasted next is input, never a list key.
+func TestTelegramFailureStaysInTheForm(t *testing.T) {
+	const tok, wrong = "123456:SECRETTOKEN", "654321:adeqm"
+	_, srv := testfake.Start(tok)
+	defer srv.Close()
+	p := etcPath(t)
+	r := start(t, &App{Path: p, APIURL: srv.URL, PollWindow: time.Minute, Size: sized})
+	r.welcomeToTelegram()
+	r.wait("Bot token")
+	r.send(wrong + "\r")
+	r.wait("Telegram does not accept this token")
+	f := r.frame()
+	check80(t, f)
+	has(t, f, "Telegram setup", "Bot token", "[ Continue ]  [ Cancel ]", "The input is hidden")
+	lacks(t, f, "Any key back", "Failed:", "getMe", "401", "What do you want to watch?", "Last result")
+	r.send(tok + "\r") // a d e m q are list keys: here they are part of the token
+	r.wait("/start ")
+	lacks(t, r.out.String(), tok, wrong)
+	r.send("\x1b")
+	r.wait("Cancelled")
+	r.send("x\x03")
+	r.finish()
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("wrote config")
+	}
+}
+
+func TestTelegramUnreachableIsSaidInTheForm(t *testing.T) {
+	r := start(t, &App{Path: etcPath(t), APIURL: "http://127.0.0.1:1", PollWindow: time.Minute, Size: sized})
+	r.welcomeToTelegram()
+	r.wait("Bot token")
+	r.send("123456:SECRETTOKEN\r")
+	r.wait("Telegram is not reachable")
+	f := r.frame()
+	check80(t, f)
+	has(t, f, "Bot token", "[ Continue ]  [ Cancel ]")
+	lacks(t, f, "does not accept", "Any key back", "SECRETTOKEN")
+	lacks(t, r.out.String(), "SECRETTOKEN")
+	r.send("\x1b\x03")
 	r.finish()
 }
 

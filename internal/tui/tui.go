@@ -163,7 +163,7 @@ type confirm struct {
 	btns   [2]string
 	idx    int
 	answer func(bool)
-	noKeys bool // only Enter on a button answers, not y/j/n
+	noKeys bool // only Enter on a button answers, not y/n
 }
 
 // tgState is the Telegram setup progress shown as a step list.
@@ -200,6 +200,7 @@ type model struct {
 	last       string   // the frame on the terminal
 	form       *form
 	pick       int      // Add check: the kind under the cursor
+	pickHost   string   // Add check opened on this host: its port is the first kind
 	lines      []string // result pane
 	cf         *confirm
 	tg         *tgState
@@ -391,7 +392,7 @@ func (m *model) welcomeKey(k Key) {
 	switch {
 	case k.Code == Enter:
 		m.scr = scStatus
-		m.addPick()
+		m.addPick("")
 	case k.Code == Esc:
 		m.scr = scStatus
 	}
@@ -420,7 +421,7 @@ func (m *model) confirmKey(k Key) {
 	}
 	switch {
 	case k.Code == Rune && c.noKeys:
-	case k.Code == Rune && strings.ContainsRune("yYjJ", k.R):
+	case k.Code == Rune && (k.R == 'y' || k.R == 'Y'):
 		answer(true)
 	case k.Code == Esc || (k.Code == Rune && (k.R == 'n' || k.R == 'N')):
 		answer(false)
@@ -587,8 +588,9 @@ func (m *model) telegramForm() {
 				release()
 				return func(m *model) {
 					m.tg = nil
-					if err != nil {
-						m.logf("Failed: %v", err)
+					if err != nil { // back in the form, on the token field: the next keys are input
+						m.form, m.dk, m.flow = f, dForm, f.title
+						f.vals[0], f.idx, f.err = "", 0, err.Error()
 						return
 					}
 					tmp := m.file.Clone()

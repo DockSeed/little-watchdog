@@ -38,7 +38,7 @@ otherwise for example `5 OK, 1 checking`; `FAIL` comes first (`2 FAIL`).
 
 | Key | Does |
 |---|---|
-| `a` | add a check; on a host or a check with a host, the TCP port form with the address filled in |
+| `a` | add a check: the list of kinds; on a host or a check with an address the first choice is "TCP port on" that host, so `a` and Enter open its port form with the address filled in |
 | `e` | edit the check under the cursor; on a machine check, its limit and on or off |
 | `d` | remove the check, or on a host line all its checks (they are listed first), after asking |
 | Enter | show the check in full (narrow terminals, see below) |
@@ -76,7 +76,9 @@ block.
 
 ![Add check, Host: the result of each check, shown before anything is saved](images/add-check.png)
 
-`a` asks what to watch: Host, TCP port, HTTP(S), Ping or This machine. Each has a short form
+`a` asks what to watch: Host, TCP port, HTTP(S), Ping or This machine. On a host or a check
+with an address the list starts with one more entry, "TCP port on nas.lan": one more port of
+that host. Each has a short form
 with only the fields it needs; the name is always optional. A Host is one address
 with **Up check**: Ping, TCP port (for a machine that blocks ping; one port that
 opens or refuses, with its **Up port** field) or none, and a list of TCP ports. In the TCP port form
@@ -109,8 +111,9 @@ check, `e` opens its limit with the choice **Check: on / off**; that is the one 
 to switch such a check on or off.
 
 `d` asks "Remove ...?" and removes the check from the config only after you
-choose Remove. On a host line it asks "Remove all 3 checks of nas.lan?", lists
-them and removes them all. A removed check leaves the list at once.
+choose Remove. The question starts on Cancel: Tab then Enter, or `y`, removes.
+On a host line it asks "Remove all 3 checks of nas.lan?", lists them and removes
+them all. A removed check leaves the list at once.
 
 After the very first check of a fresh start (no config file yet) `little-wd`
 shows the save message and, after Enter, asks once about notifications:

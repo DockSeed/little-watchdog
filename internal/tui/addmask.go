@@ -46,14 +46,15 @@ const maxPorts = 20 // one Add check; a longer list is a mistake, not a wish
 type pickItem struct {
 	name, about string
 	kind        maskKind
+	host        string // set: the mask opens with this address filled in
 }
 
 var pickItems = []pickItem{
-	{"Host", "one address: is it up (Ping or a port), and which TCP ports to watch", mHost},
-	{"TCP port", "a host and one or more ports", mTCP},
-	{"HTTP(S)", "a web address", mHTTP},
-	{"Ping", "is the address reachable", mPing},
-	{"This machine: built-in checks", "CPU, memory, disk, temperature. Already on; here you switch them off or choose disks.", mMachine},
+	{name: "Host", about: "one address: is it up (Ping or a port), and which TCP ports to watch", kind: mHost},
+	{name: "TCP port", about: "a host and one or more ports", kind: mTCP},
+	{name: "HTTP(S)", about: "a web address", kind: mHTTP},
+	{name: "Ping", about: "is the address reachable", kind: mPing},
+	{name: "This machine: built-in checks", about: "CPU, memory, disk, temperature. Already on; here you switch them off or choose disks.", kind: mMachine},
 }
 
 // Choices of the masks; the first one is the default.
@@ -148,19 +149,35 @@ type plan struct {
 	timeout time.Duration
 }
 
-// addPick opens the list "What do you want to watch?".
-func (m *model) addPick() {
-	m.pick = 0
+// addPick opens the list "What do you want to watch?". With host, one more port of that host
+// is the first choice, so a and Enter lead to its port form.
+func (m *model) addPick(host string) {
+	m.pick, m.pickHost = 0, host
 	m.dk, m.flow = dPick, "Add check"
 }
 
+// picks is the list of kinds, headed by the port of the host Add check was opened on.
+func (m *model) picks() []pickItem {
+	if m.pickHost == "" {
+		return pickItems
+	}
+	here := pickItem{name: "TCP port on " + m.pickHost, about: "one more port of this host", kind: mTCP, host: m.pickHost}
+	return append([]pickItem{here}, pickItems...)
+}
+
 func (m *model) pickKey(k Key) {
-	m.pick = move(k, m.pick, len(pickItems))
+	items := m.picks()
+	m.pick = move(k, m.pick, len(items))
 	switch {
 	case k.Code == Esc:
 		m.dk = dNone
 	case k.Code == Enter:
-		m.openMask(pickItems[m.pick].kind)
+		it := items[m.pick]
+		f := m.openMask(it.kind)
+		if it.host != "" { // the address is known: the caret starts on the ports
+			f.vals[0], f.pos[0] = addrOf(it.host), atEnd
+			f.idx = 1
+		}
 	}
 }
 
@@ -186,9 +203,8 @@ func (m *model) openMask(k maskKind) *form {
 	return f
 }
 
-// addHere opens Add check from the list with the host of the line under the cursor:
-// the TCP mask, the address filled in, the caret on the ports. On a check without a
-// host (this machine) the list of kinds opens.
+// addHere opens Add check from the list. Every kind is offered on every line; on a host or a
+// check with an address the first choice is one more port of that host.
 func (m *model) addHere() {
 	if locked("Add check", m.mode) {
 		m.denyLocked("Add check")
@@ -203,13 +219,7 @@ func (m *model) addHere() {
 			host = hostOf(s.Target)
 		}
 	}
-	if host == "" {
-		m.addPick()
-		return
-	}
-	f := m.openMask(mTCP)
-	f.vals[0], f.pos[0] = addrOf(host), atEnd
-	f.idx = 1
+	m.addPick(host)
 }
 
 // editCheck opens the mask for the check under the cursor, filled in; on an own-host check the
@@ -790,7 +800,7 @@ func (m *model) maskKey(f *form, k Key) {
 func (m *model) drawPick(fr *frame) (string, []kv) {
 	w := fr.cw()
 	rows := []drow{line("What do you want to watch?", sDbold), line("", sDlg)}
-	for i, it := range pickItems {
+	for i, it := range m.picks() {
 		st, mk := sDlg, fr.th.g.radOff
 		if i == m.pick {
 			st, mk = sBtnOn, fr.th.g.radOn

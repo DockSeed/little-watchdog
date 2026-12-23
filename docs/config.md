@@ -12,10 +12,13 @@ the details. New here? Start with the [setup guide](setup.md).
 - Changes apply within one `INTERVAL`, or at once with
   `sudo systemctl reload little-watchdog`.
 - Example: `contrib/little-watchdog.env.example`.
-- Without `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` the checks run all the same,
-  but no alarm is sent: alarms and all-clears go to the service log only
-  (`journalctl -u little-watchdog`). With only one of the two the service logs
-  a warning and sends nothing either.
+- Without `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` Telegram is off and the checks
+  run all the same: alarms and all-clears show in `little-wd` and are written to
+  the service log (`journalctl -u little-watchdog`), each as its own line, for
+  example `❌ NAS on homelab has been down since 13:09: no answer to ping.` The
+  service says so once at its start ("Telegram is off: ..."). With only one of
+  the two keys the service logs a warning and sends nothing; its alarm lines
+  then start with "not sent, TELEGRAM_CHAT_ID is missing:".
 
 ## Keys
 

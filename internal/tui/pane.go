@@ -312,7 +312,7 @@ func (m *model) drawHelp(fr *frame) {
 	}
 	rows := []drow{
 		k(g.updown+" / j k", "move in the list"),
-		k("a", "add a check; on a host, one more port of it"),
+		k("a", "add a check; on a host, its next port comes first"),
 		k("e", "edit a check; machine check: limit, on/off"),
 		k("d", "remove a check, or all of a host's (asks first)"),
 		k("m", "menu: Telegram, dead-man's switch, settings"),

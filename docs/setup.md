@@ -55,6 +55,9 @@ Run `little-wd`. On the first start it greets you:
 1. Press Enter. The list **What do you want to watch?** opens: Host, TCP port,
    HTTP(S), Ping, or "This machine: built-in checks". Move with the arrow keys,
    Enter chooses. (Esc skips to the empty list; `a` opens the same list there.)
+   Each entry says when to pick it, with an example. Not sure? Take **Host**: a
+   device such as a NAS, a Pi or a router. A port is the number of one service
+   on a device: 22 is SSH, 80 and 443 a web page, 445 Windows shares.
 2. Fill in the form. It asks only what that kind needs; Enter moves to the next
    field, Tab and the arrow keys too. The name is optional: any text, shown in
    the list and in Telegram.
@@ -75,9 +78,10 @@ Run `little-wd`. On the first start it greets you:
    the fields, **Discard** saves nothing.
 4. After the very first save `little-wd` asks once how you want to be told:
    **Set up Telegram** (next section) or **No, show here only**. Enter on the
-   second answer finishes. A failing check then shows in the list and goes to the
-   service log (`journalctl -u little-watchdog`). That is a complete way to run;
-   Telegram can be added later under `m`.
+   second answer finishes. Nothing is sent then: a failing check shows as `FAIL`
+   in the list of `little-wd`, and as a line in the log of the service
+   (`journalctl -u little-watchdog`). That is a complete way to run; Telegram
+   can be added later under `m`.
 
 The service picks up the new check within a minute, until then it reads
 `checking`. CPU, memory, disk and temperature of this machine are watched from
@@ -100,9 +104,11 @@ leads here too). Without it the menu says "off".
 3. Open a chat with your new bot and press **Start**.
 4. Paste the token into `little-wd`. It stays
    hidden; Ctrl-R shows it. Send the `/start CODE` that `little-wd` shows to
-   your bot. A test message confirms the link. If the token is not accepted, or
-   Telegram cannot be reached from this machine, the form says which of the two
-   and waits for the token again.
+   your bot. A test message confirms the link. If that fails, the form says
+   which of three things happened and waits for the token again: Telegram does
+   not accept the token, Telegram answered with another error (too many
+   requests, a fault on its side: the token is fine, try again later), or
+   Telegram cannot be reached from this machine.
 
 Done. From now on:
 

@@ -16,7 +16,13 @@ action is a key on the list, shown in the bottom line.
 One line per check, in three groups: **This machine** (CPU, memory, disk,
 temperature), then **Hosts** (each host with two or more checks, under its name:
 the IP or host name from the address, without port or path), then **Services**
-(checks alone on their host). A host line shows the worst state of its checks.
+(checks alone on their host). A host line shows the worst state of its checks. A check named like its host line
+says its kind after the name, `nas.lan (ping)` or `nas.lan (up check)`; so do two
+checks with the same name, also in `little-wd status` and in an alarm. Two of the
+same kind show their address instead, `Wiki (http://a.lan/)`, without a password
+or query, and as the last resort their config key. No two checks are shown alike.
+That is only how the name is shown: the config, the keys and the history stay as
+they are.
 A check the config has but the service has no result for yet is listed as `checking`;
 a machine check that is switched off is listed as `off`. The four machine checks are on
 from the start; `e` on one changes its limit or switches it off.

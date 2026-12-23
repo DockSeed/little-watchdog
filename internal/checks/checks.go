@@ -105,16 +105,18 @@ collect:
 // Build creates all checks for cfg. logf receives start-up notes.
 func Build(cfg *config.Config, logf func(string, ...any)) []Check {
 	var cs []Check
+	names := config.Names(cfg.Checks) // the shown name, told apart where two checks share one
 	for _, s := range cfg.Checks {
+		label := names[s.ID()]
 		switch s.Type {
 		case "http":
-			cs = append(cs, NewHTTP(s.Name, s.Target, s.Contains, cfg.Timeout).SetMode(s.Label, s.Mode))
+			cs = append(cs, NewHTTP(s.Name, s.Target, s.Contains, cfg.Timeout).SetMode(label, s.Mode))
 		case "tcp":
-			cs = append(cs, &TCP{name: s.Name, label: s.Label, addr: s.Target, timeout: cfg.Timeout})
+			cs = append(cs, &TCP{name: s.Name, label: label, addr: s.Target, timeout: cfg.Timeout})
 		case "host":
-			cs = append(cs, &TCP{name: s.Name, label: s.Label, addr: s.Target, timeout: cfg.Timeout, host: true})
+			cs = append(cs, &TCP{name: s.Name, label: label, addr: s.Target, timeout: cfg.Timeout, host: true})
 		case "ping":
-			cs = append(cs, NewPing(s.Name, s.Shown(), s.Target, cfg.Timeout))
+			cs = append(cs, NewPing(s.Name, label, s.Target, cfg.Timeout))
 		}
 	}
 	if cfg.DiskMinFree > 0 {

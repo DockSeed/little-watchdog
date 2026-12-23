@@ -49,12 +49,14 @@ type pickItem struct {
 	host        string // set: the mask opens with this address filled in
 }
 
+// The abouts say in everyday words when to pick a kind, with an example. A device comes first:
+// that is what someone with a first home server wants to watch.
 var pickItems = []pickItem{
-	{name: "Host", about: "one address: is it up (Ping or a port), and which TCP ports to watch", kind: mHost},
-	{name: "TCP port", about: "a host and one or more ports", kind: mTCP},
-	{name: "HTTP(S)", about: "a web address", kind: mHTTP},
-	{name: "Ping", about: "is the address reachable", kind: mPing},
-	{name: "This machine: built-in checks", about: "CPU, memory, disk, temperature. Already on; here you switch them off or choose disks.", kind: mMachine},
+	{name: "Host", about: "a device (NAS, Pi, router): is it on, and do its services answer? Example: nas.lan with ports 22 and 443. Not sure? Take this.", kind: mHost},
+	{name: "TCP port", about: "one service of a device, by its port. Example: nas.lan:22 (SSH)", kind: mTCP},
+	{name: "HTTP(S)", about: "a web page or web interface. Example: http://nas.lan:8080", kind: mHTTP},
+	{name: "Ping", about: "only whether a device is reachable at all. Example: 192.168.1.10", kind: mPing},
+	{name: "This machine: built-in checks", about: "CPU, memory, disk and temperature of the computer little-wd runs on. Already on; here you switch them off or choose disks.", kind: mMachine},
 }
 
 // Choices of the masks; the first one is the default.
@@ -83,14 +85,14 @@ func defOf(k maskKind) maskDef {
 				nameHint,
 				"How to tell the host is up: Ping, a TCP port for a host that blocks ping (open or refused both count), or none. Left/Right or Space chooses.",
 				"The one port to try, for example 22. It counts as up when it opens or refuses.",
-				"Optional. Ports that must accept a connection, with commas: 22,80,443. One check per port.",
+				"Optional. The services to watch, by port number, with commas: 22 is SSH, 80 and 443 a web page, 445 Windows shares. One check per port.",
 			}}
 	case mTCP:
 		return maskDef{name: "TCP port", nameAt: 2,
 			labels: []string{"Address", "Ports", "Name"},
 			hints: []string{
 				"A host name or IP address. host:22,80 works too, with the ports after it.",
-				"One or more ports, 1 to 65535, with commas: 22,80,443. One check per port. OK when the connection opens.",
+				"Port numbers with commas, for example 22 (SSH), 80 and 443 (web page). One check per port: OK when the port answers.",
 				nameHint,
 			}}
 	case mHTTP:
@@ -161,7 +163,7 @@ func (m *model) picks() []pickItem {
 	if m.pickHost == "" {
 		return pickItems
 	}
-	here := pickItem{name: "TCP port on " + m.pickHost, about: "one more port of this host", kind: mTCP, host: m.pickHost}
+	here := pickItem{name: "TCP port on " + m.pickHost, about: "one more service of this device, e.g. 22 (SSH) or 443 (web page)", kind: mTCP, host: m.pickHost}
 	return append([]pickItem{here}, pickItems...)
 }
 
@@ -648,7 +650,7 @@ func (m *model) maskResult(f *form, rs []checks.Result) {
 		if to := renameTo(e.spec.Shown(), e.spec.Target, pl.items[0].w.Target); to != "" {
 			k.sugg = to
 			k.note = join(k.note, fmt.Sprintf("The name %q is out of date, the check now watches %s. Save keeps the name. Rename and save uses %q as a new check; the history of %s is removed.",
-				e.spec.Shown(), shortTarget(pl.items[0].w.Target), to, e.spec.Shown()))
+				e.spec.Shown(), config.ShortTarget(pl.items[0].w.Target), to, e.spec.Shown()))
 		}
 	}
 	if noPing {
@@ -718,7 +720,7 @@ func (m *model) doubles(pl *plan, edit *editTarget) string {
 			if (edit != nil && keyOf(s) == edit.key) || s.Type != it.w.Type || !sameTarget(s.Type, s.Target, it.w.Target) {
 				continue
 			}
-			out = append(out, fmt.Sprintf("%s is already watched as %q.", shortTarget(it.w.Target), s.Shown()))
+			out = append(out, fmt.Sprintf("%s is already watched as %q.", config.ShortTarget(it.w.Target), s.Shown()))
 			break
 		}
 	}

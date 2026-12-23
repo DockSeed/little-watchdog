@@ -73,7 +73,7 @@ func TestAddOnAHostOffersItsPortFirstAndEveryKind(t *testing.T) {
 	r.send("jjj\r") // Host, TCP port, HTTP(S)
 	r.wait("Page must contain")
 	r.send("\x1ba\r") // back to the list; a and Enter: the port form of this host
-	r.wait("One or more ports")
+	r.wait("Port numbers with commas")
 	f = r.frame()
 	check80(t, f)
 	has(t, f, "TCP port", "127.0.0.1", "[ Check ]")
@@ -98,7 +98,7 @@ func TestAddWithoutAHostOpensTheList(t *testing.T) {
 	r.wait("cpu: OK")
 	r.send("a") // cpu has no address
 	r.wait("What do you want to watch?")
-	has(t, r.frame(), "Host", "TCP port", "HTTP(S)", "Ping", "one address: is it up (Ping or a port), and which TCP ports to watch")
+	has(t, r.frame(), "Host", "TCP port", "HTTP(S)", "Ping", "a device (NAS, Pi, router): is it on, and do its services answer?")
 	r.send("\x1b") // Esc leads back to the list
 	r.wait("Enter details")
 	r.send("\x03")
@@ -213,4 +213,32 @@ func TestResultNotesHideUserInfo(t *testing.T) {
 	if !strings.Contains(f.mk.note, "already watched") || !strings.Contains(f.mk.note, "out of date") {
 		t.Errorf("both notes expected: %s", f.mk.note)
 	}
+}
+
+// The texts a beginner reads say in everyday words when to pick a kind, with an example, and
+// what the port numbers stand for; the longest list (opened on a host) fits 80x24 in full.
+func TestBeginnerTextsFit80(t *testing.T) {
+	r := start(t, &App{Path: groupCfg(t), Size: sized})
+	r.wait("127.0.0.1")
+	r.send("jjjja") // memory, disk, temperature, the host
+	r.wait("What do you want to watch?")
+	f := r.frame()
+	check80(t, f)
+	has(t, flat(f), "TCP port on 127.0.0.1 one more service of this device, e.g. 22 (SSH) or 443 (web page)",
+		"a device (NAS, Pi, router): is it on, and do its services answer?", "Example: nas.lan with ports 22 and 443. Not sure? Take this.",
+		"one service of a device, by its port. Example: nas.lan:22 (SSH)",
+		"a web page or web interface. Example: http://nas.lan:8080",
+		"only whether a device is reachable at all. Example: 192.168.1.10",
+		"of the computer little-wd runs on. Already on; here you switch them off or choose disks.",
+		"Nothing is saved before you have seen the result of a check.", "Enter choose")
+	r.send("\r") // the port form of this host
+	r.wait("Port numbers with commas")
+	has(t, flat(r.frame()), "for example 22 (SSH), 80 and 443 (web page). One check per port: OK when the port answers.")
+	r.send("\x1baj\r\t\t\t") // Host form: Name, Up check, TCP ports
+	r.wait("Windows shares")
+	f = r.frame()
+	check80(t, f)
+	has(t, flat(f), "by port number, with commas: 22 is SSH, 80 and 443 a web page, 445 Windows shares. One check per port.")
+	r.send("\x1b\x03")
+	r.finish()
 }

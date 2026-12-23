@@ -25,7 +25,8 @@
   of the list: `a` and Enter open the TCP port form with the address filled in, and every other
   kind stays one arrow key away.
 - A Telegram setup that fails stays in its form and says in plain words whether Telegram refused
-  the token or could not be reached. The token field has the focus again, so a token pasted once
+  the token (only its answers 401 and 404 mean that), answered with another error that leaves the
+  token unjudged, or could not be reached. The token field has the focus again, so a token pasted once
   more is input and no longer runs as keys on the list. Before, the error was a raw "getMe
   failed" on its own screen, and the next key led to the list.
 - Telegram is optional and offered last: after the first check, one screen asks "Set up Telegram"
@@ -49,6 +50,12 @@
 - The question before a removal starts on Cancel, for one check and for a host: `d` and Enter
   remove nothing. It takes `y`, `n` and Enter on a button. `j` no longer answers yes: it is the key
   that moves down in the list.
+- A check named like its host line says its kind in the list and in the question before a
+  removal: `nas.lan (ping)`, `nas.lan (up check)`, `192.168.1.10 (port)`. Two checks with the same
+  name are told apart the same way everywhere, also in `little-wd status`, in the log and in
+  Telegram. Two of the same kind show their address instead, `Wiki (http://a.lan/)`, never with
+  a password or query, and as the last resort their config key, so no two checks are shown
+  alike. Nothing is renamed: the config lines, keys, `name=` and the history stay as they are.
 - The State column has three words: `OK`, `FAIL` and `checking` (no result yet, or the last try
   failed and `FAIL` is not shown yet). The counters ("1 of 3 tries") are one sentence in the
   details. The header counts what the list shows: `all OK` only when every line is `OK`, else
@@ -69,6 +76,12 @@
   the journal", nothing in the header, list, details or bottom line. A Telegram that is set up
   and does not work is still shown ("Telegram not reachable", "Telegram not paired", "Telegram
   token missing").
+- Texts for a first home server: every entry of "What do you want to watch?" says in everyday
+  words when to pick it, with an example ("a device (NAS, Pi, router): is it on, and do its
+  services answer?"); the port fields say what the numbers stand for (22 SSH, 80 and 443 a web
+  page, 445 Windows shares); the notification question says where a failure shows without
+  Telegram (the list, and the log of the service with its `journalctl` command); the Telegram form
+  says what the bot is.
 - Wording: "Up check" and "Up port" instead of "Alive"; "This machine: built-in checks"; results
   of a web check with a text say "page contains ...". The result of Add check says the
   important note first. The Telegram and Dead-man's switch forms say where the token comes from

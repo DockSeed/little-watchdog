@@ -272,3 +272,41 @@ func TestTestTextEscapesTheHost(t *testing.T) {
 		t.Fatalf("%v: %q", err, got)
 	}
 }
+
+// Only an answer that is about the token says "does not accept this token". Any other error
+// from Telegram, and a Telegram that cannot be reached, leave the token unjudged and say so.
+func TestTokenErrorSaysWhatHappened(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		status   int
+		body     string
+		rejected bool
+		want     string
+	}{
+		{"401 unauthorized", 401, `{"ok":false,"error_code":401,"description":"Unauthorized"}`, true, "does not accept this token"},
+		{"404 malformed token", 404, `{"ok":false,"error_code":404,"description":"Not Found"}`, true, "does not accept this token"},
+		{"429 too many requests", 429, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 5","parameters":{"retry_after":5}}`, false, "Telegram answered with an error (telegram API error 429: Too Many Requests: retry after 5). The token was not judged: try again in a few minutes."},
+		{"500 internal", 500, `{"ok":false,"error_code":500,"description":"Internal Server Error"}`, false, "Telegram answered with an error (telegram API error 500: Internal Server Error). The token was not judged"},
+		{"502 from a proxy, no JSON", 502, `<html>bad gateway</html>`, false, "The token was not judged"},
+		{"network error", 0, "", false, "Telegram is not reachable from this machine"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(c.status)
+			w.Write([]byte(c.body))
+		}))
+		url := srv.URL
+		if c.status == 0 {
+			url = "http://127.0.0.1:1" // nothing listens
+		}
+		o := Options{Out: &syncBuf{}, APIURL: url, ReadSecret: func(string) (string, error) { return tok, nil }}
+		_, _, err := Pair(context.Background(), o)
+		srv.Close()
+		var te *TokenError
+		if !errors.As(err, &te) || te.Rejected != c.rejected || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), tok) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if !c.rejected && strings.Contains(err.Error(), "does not accept") {
+			t.Errorf("%s blames the token: %v", c.name, err)
+		}
+	}
+}

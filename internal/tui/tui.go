@@ -531,7 +531,7 @@ func (m *model) denyLocked(flow string) {
 }
 
 func (m *model) telegramForm() {
-	m.newForm("Telegram setup", kindSpec{labels: []string{"Bot token"}, hints: []string{"In Telegram, open @BotFather, send /newbot and paste the token it gives you. The input is hidden."}},
+	m.newForm("Telegram setup", kindSpec{labels: []string{"Bot token"}, hints: []string{"In the Telegram app open the chat @BotFather and send /newbot: your own bot, which sends the messages. Paste its token. The input is hidden."}},
 		[]string{"Continue", "Cancel"}, func(f *form) string {
 			tok := strings.TrimSpace(f.vals[0])
 			if tok == "" && m.snap.cfg != nil {
@@ -824,9 +824,12 @@ func (m *model) drawNotify(fr *frame) (string, []kv) {
 		return "Next: one optional question, how you want to hear about failures.", []kv{{"Enter", "continue"}, {"Esc", "skip"}}
 	}
 	rows = append(rows, line("How do you want to hear about failures?", sDbold), line("", sDlg))
-	opts := []struct{ name, about string }{
-		{"Set up Telegram", "A message on your phone when a check fails. Needs a bot token from @BotFather."},
-		{"No, show here only", "Failures show in this list and in the journal. Telegram can be added later: m, Telegram."},
+	opts := []struct { // one about per paragraph: the command stands on a line of its own, unbroken
+		name   string
+		abouts []string
+	}{
+		{"Set up Telegram", []string{"A message on your phone when a check fails, sent through the Telegram app (free). The next screen says what you need; it takes a few minutes."}},
+		{"No, show here only", []string{"Nothing is sent. A failed check shows as FAIL in this list, and the service writes it to its log:", "journalctl -u little-watchdog", "Telegram can be added later: m, Telegram."}},
 	}
 	for i, o := range opts {
 		st, mk := sDlg, fr.th.g.radOff
@@ -834,8 +837,10 @@ func (m *model) drawNotify(fr *frame) (string, []kv) {
 			st, mk = sBtnOn, fr.th.g.radOn
 		}
 		rows = append(rows, drow{segs: []seg{{mk + " " + o.name, st}}})
-		for _, l := range wrap(o.about, w-4) {
-			rows = append(rows, drow{segs: []seg{{"    " + l, sDdim}}})
+		for _, a := range o.abouts {
+			for _, l := range wrap(a, w-4) {
+				rows = append(rows, drow{segs: []seg{{"    " + l, sDdim}}})
+			}
 		}
 	}
 	fr.lines(rows)

@@ -69,7 +69,7 @@ After the URL or `host:port` come options: `key=value` or
 
 | Option | For | Meaning |
 |---|---|---|
-| `name="Photo library"` | all checks | Name shown in `little-wd` and in Telegram; any text. Without it the name is `<NAME>` in lower case. |
+| `name="Photo library"` | all checks | Name shown in `little-wd` and in Telegram; any text. Without it the name is `<NAME>` in lower case. Two checks with the same name are shown with their kind: `NAS (ping)`, `NAS (up check)`, `NAS (port)`, `NAS (web)`; two of the same kind with their address, `NAS (nas.lan:22)` (a URL without password and query); if that is the same too, with their key, `NAS (TCP_NAS_2)`. |
 | `mode=lenient` | `HTTP_` | Follows up to 5 redirects. Any answer below 500 is OK, and so is a port that answers but is no website ("port open, no website"). An `http://` address on a port that speaks TLS is asked over `https://`, without a certificate check; so is one that redirects to `https://` of the same host (0.6.2). A redirect to another host keeps the check. |
 | `mode=strict` | `HTTP_` | Follows up to 5 redirects; only 200 to 299 is OK. |
 | `contains=TEXT` | `HTTP_` | The page must contain TEXT. |

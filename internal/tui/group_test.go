@@ -166,3 +166,56 @@ func TestGroupsScroll(t *testing.T) { // with many checks the list scrolls; the 
 	r.send("\x03")
 	r.finish()
 }
+
+// A check named like its host line, or like another check, is told apart by its kind: in the
+// list and in the question before a removal. The config keeps its names: nothing is renamed.
+func TestSameNamesAreToldApart(t *testing.T) {
+	sf := writeState(t, ent{"cpu", "cpu", "OK", "5% (20s avg)", 0, time.Time{}, time.Time{}})
+	state.Beat(sf, time.Now())
+	body := "STATE_FILE=" + sf + "\nPING_PI=pi.lan name=\"pi.lan\"\nHOST_PI_2=pi.lan:22 name=\"pi.lan\"\nTCP_PI_22=pi.lan:22 name=\"pi.lan:22\"\n" +
+		"PING_SOLO=solo.lan name=\"solo.lan\"\nPING_BOX=192.0.2.7 name=\"box\"\nTCP_BOX_80=192.0.2.7:80 name=\"192.0.2.7\"\n"
+	p := newCfg(t, body)
+	before := read(t, p)
+	r := start(t, &App{Path: p, Size: sized})
+	r.wait("solo.lan")
+	f := r.frame()
+	check80(t, f)
+	has(t, f, "checking pi.lan              3 checks", "  pi.lan (ping) ", "  pi.lan (up check) ", "  pi.lan:22 ", "  192.0.2.7 (port) ", "  box ", " solo.lan ")
+	lacks(t, f, "solo.lan (ping)", "box (ping)")
+	r.send("jjjjj") // memory, disk, temperature, host 192.0.2.7, its port: named like the host line
+	r.wait("192.0.2.7 (port): checking")
+	r.send("d")
+	r.wait("Remove 192.0.2.7 (port)?")
+	r.send("\x1bjj") // box, the host line pi.lan
+	r.send("d")
+	r.wait("Remove all 3 checks of pi.lan?")
+	has(t, flat(r.frame()), "pi.lan:22, pi.lan (up check), pi.lan (ping).")
+	r.send("\x1bjjje") // its checks; the last is the ping: the form shows the name as the config has it
+	r.wait("Checked again first")
+	has(t, r.frame(), "Address   pi.lan", "Name      pi.lan ___")
+	lacks(t, r.frame(), "(ping)")
+	if read(t, p) != before {
+		t.Fatal("the config was touched")
+	}
+	r.send("\x1b\x03")
+	r.finish()
+}
+
+// Two checks with the same name and the same kind are told apart by their address, in the list
+// and before a removal; a password in the address never shows.
+func TestSameNameSameKindShowsTheAddress(t *testing.T) {
+	sf := writeState(t, ent{"cpu", "cpu", "OK", "5% (20s avg)", 0, time.Time{}, time.Time{}})
+	state.Beat(sf, time.Now())
+	p := newCfg(t, "STATE_FILE="+sf+"\nHTTP_W1=http://user:secret@a.example/ name=\"Wiki\"\nHTTP_W2=http://b.example/ name=\"Wiki\"\n")
+	r := start(t, &App{Path: p, Size: sized})
+	r.wait("Services")
+	f := r.frame()
+	check80(t, f)
+	has(t, f, " Wiki (http://***@a.example/) ", " Wiki (http://b.example/) ")
+	lacks(t, f, "secret", "(web)")
+	r.send("jjjjd") // memory, disk, temperature, the first Wiki
+	r.wait("Remove Wiki (http://***@a.example/)?")
+	lacks(t, r.frame(), "secret")
+	r.send("\x1b\x03")
+	r.finish()
+}

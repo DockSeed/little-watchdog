@@ -246,3 +246,19 @@ func TestBuildSkipsSwitchedOffHostChecks(t *testing.T) {
 		t.Fatalf("%v", m)
 	}
 }
+
+// The name a check reports (state file, little-wd status, alarms) tells two checks with the
+// same name= apart; its ID, and so its history, is the one from the key.
+func TestBuildTellsSharedNamesApart(t *testing.T) {
+	cfg, err := config.Parse(strings.NewReader("PING_PI=pi.lan name=\"pi.lan\"\nHOST_PI_2=pi.lan:22 name=\"pi.lan\"\nTCP_NAS=nas.lan:22 name=\"NAS\"\nDISK_MIN_FREE_PCT=0\nMEM_MIN_AVAIL_PCT=0\nTEMP_MAX_C=0\nCPU_MAX_PCT=0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range Build(cfg, func(string, ...any) {}) {
+		got = append(got, c.ID()+"="+c.Name())
+	}
+	if s := strings.Join(got, ", "); s != "ping:pi=pi.lan (ping), host:pi_2=pi.lan (up check), tcp:nas=NAS" {
+		t.Fatal(s)
+	}
+}

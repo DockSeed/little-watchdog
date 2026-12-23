@@ -49,17 +49,36 @@ func NewCode() (string, error) {
 	return string(b), nil
 }
 
-// TokenError is a failed first step, in words for the person who typed the token: Telegram
-// answered and refused it (Rejected), or Telegram could not be reached and the token was never
-// tried. Err is the client's error, with the token already scrubbed.
+// TokenError is a failed first step (getMe), in words for the person who typed the token. Three
+// things can have happened: Telegram answered that the token is wrong (Rejected), Telegram
+// answered with another error (Answered: the token was not judged), or no answer came at all.
+// Err is the client's error, with the token already scrubbed.
 type TokenError struct {
 	Rejected bool
+	Answered bool
 	Err      error
 }
 
+// newTokenError sorts a getMe error. The Bot API answers 401 Unauthorized for a token it does
+// not know and 404 Not Found for one that is not shaped like a token; internal/telegram
+// (BadSetup) reads these two the same way. Every other answer (429, 5xx, a proxy's page) says
+// nothing about the token.
+func newTokenError(err error) *TokenError {
+	var ae *telegram.APIError
+	isAPI := errors.As(err, &ae)
+	return &TokenError{
+		Rejected: isAPI && (ae.Code == 401 || ae.Code == 404),
+		Answered: isAPI || errors.Is(err, telegram.ErrBadAnswer),
+		Err:      err,
+	}
+}
+
 func (e *TokenError) Error() string {
-	if e.Rejected {
+	switch {
+	case e.Rejected:
 		return "Telegram does not accept this token. Copy the whole token from @BotFather again."
+	case e.Answered:
+		return "Telegram answered with an error (" + e.Err.Error() + "). The token was not judged: try again in a few minutes."
 	}
 	return "Telegram is not reachable from this machine, so the token was not tried. Check the internet connection, then try again. (" + e.Err.Error() + ")"
 }
@@ -91,8 +110,7 @@ func Pair(ctx context.Context, o Options) (token string, chat int64, err error) 
 	cl := telegram.New(o.APIURL, token, 15*time.Second)
 	me, err := cl.GetMe(ctx)
 	if err != nil {
-		var ae *telegram.APIError
-		return "", 0, &TokenError{Rejected: errors.As(err, &ae), Err: err}
+		return "", 0, newTokenError(err)
 	}
 	fmt.Fprintf(out, "Bot: @%s (%s)\n", me.Username, me.FirstName)
 	step(Step{N: 1, Done: true, Note: "accepted, bot @" + me.Username})

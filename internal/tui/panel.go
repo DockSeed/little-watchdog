@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DockSeed/little-watchdog/internal/config"
 	"github.com/DockSeed/little-watchdog/internal/state"
 )
 
@@ -141,7 +141,7 @@ func (m *model) checkBlock(now time.Time, w, n int, curves bool) (rs []prow) {
 	rs = append(rs, prow{{e.Name, sCat}})
 	rs = append(rs, labRows("Type", lw, []string{e.Type}, sBg)...)
 	if s, ok := m.target(e); ok && s.Target != "" {
-		rs = append(rs, labRows("Address", lw, wrapAll(shortTarget(s.Target), vw, n), sBg)...)
+		rs = append(rs, labRows("Address", lw, wrapAll(config.ShortTarget(s.Target), vw, n), sBg)...)
 		if s.Contains != "" {
 			rs = append(rs, labRows("Text", lw, wrapAll(s.Contains, vw, n), sBg)...)
 		}
@@ -338,23 +338,6 @@ func upText2(d time.Duration) string {
 		return fmt.Sprintf("%d h %d min", mins/60, mins%60)
 	}
 	return fmt.Sprintf("%d d %d h", mins/(24*60), mins/60%24)
-}
-
-// shortTarget hides a URL's user info and query in the always-visible panel; Enter shows all.
-func shortTarget(t string) string {
-	u, err := url.Parse(t)
-	if err != nil || u.Scheme == "" || u.Host == "" || u.User == nil && u.RawQuery == "" {
-		return t
-	}
-	s := u.Scheme + "://"
-	if u.User != nil {
-		s += "***@"
-	}
-	s += u.Host + u.EscapedPath()
-	if u.RawQuery != "" {
-		s += "?..."
-	}
-	return s
 }
 
 // checked is the time of the result shown. The daemon saves an unchanged result only every

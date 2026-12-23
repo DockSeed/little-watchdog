@@ -59,7 +59,12 @@ func TestWelcomeLeadsToAddCheck(t *testing.T) { // Enter: add the first check, t
 	// the one question, a screen of its own: equal choices, the cursor on "show here only"
 	r.wait("Set up Telegram")
 	lacks(t, r.frame(), "Saved.")
-	has(t, flat(r.frame()), "Status › Notifications", "(•) No, show here only", "Telegram can be added later")
+	check80(t, r.frame())
+	has(t, flat(r.frame()), "Status › Notifications", "(•) No, show here only", "Telegram can be added later: m, Telegram.",
+		"A message on your phone when a check fails, sent through the Telegram app (free).",
+		"Nothing is sent. A failed check shows as FAIL in this list, and the service writes it to its log: journalctl -u little-watchdog",
+		"Optional. Both ways work; nothing is asked again.")
+	has(t, r.frame(), "\r\n     journalctl -u little-watchdog ") // the command on its own line, not broken
 	r.send("\r")
 	r.wait("Last result")
 	lacks(t, r.frame(), "Error", "Bot token", "Notifications", "Telegram", "not set up")

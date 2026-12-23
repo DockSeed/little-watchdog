@@ -58,9 +58,15 @@ func withConfigured(es []state.Entry, c *config.Config) []state.Entry {
 			out = slices.DeleteFunc(out, func(e state.Entry) bool { return e.Type == sc.typ })
 		}
 	}
+	names := shownNames(c)
+	for i, e := range out { // the name as the config has it now, before the daemon's next round
+		if n := names[e.ID]; n != "" {
+			out[i].Name = n
+		}
+	}
 	for _, s := range c.Checks {
 		if !have[s.ID()] {
-			out = append(out, state.Entry{ID: s.ID(), Name: s.Shown(), Type: s.Type, NoValue: true, Value: "no result yet"})
+			out = append(out, state.Entry{ID: s.ID(), Name: names[s.ID()], Type: s.Type, NoValue: true, Value: "no result yet"})
 		}
 	}
 	for _, sc := range sysChecks(c) {
@@ -77,6 +83,22 @@ func withConfigured(es []state.Entry, c *config.Config) []state.Entry {
 		}
 	}
 	return out
+}
+
+// shownNames are the names of the checks as the list shows them: no two alike (config.Names),
+// and none like the host line it stands under, which carries the address already.
+func shownNames(c *config.Config) map[string]string {
+	hosts, n := hostsOf(c), map[string]int{}
+	for _, h := range hosts {
+		n[h]++
+	}
+	var lines []string
+	for _, s := range c.Checks {
+		if h := hosts[s.ID()]; n[h] >= 2 && strings.EqualFold(s.Shown(), h) {
+			lines = append(lines, s.Shown())
+		}
+	}
+	return config.Names(c.Checks, lines...)
 }
 
 // buildRows lays the entries out: this machine, the hosts with two or more checks, then the
@@ -433,7 +455,7 @@ func (m *model) removeCheck() {
 		m.note = e.Name + " is not in the config, there is nothing to remove."
 		return
 	}
-	name, key := s.Shown(), keyOf(s)
+	name, key := e.Name, keyOf(s) // the name as the list shows it
 	m.flow = "Remove check"
 	m.cf = &confirm{
 		title: "Remove check", btns: [2]string{"Remove", "Cancel"}, idx: 1, // starts on Cancel: d Enter removes nothing
@@ -454,7 +476,7 @@ func (m *model) removeHost(r lrow) {
 	var names, keys []string
 	for _, e := range m.hostEnts(r) {
 		if s, ok := m.target(e); ok {
-			names, keys = append(names, s.Shown()), append(keys, keyOf(s))
+			names, keys = append(names, e.Name), append(keys, keyOf(s))
 		}
 	}
 	if len(keys) == 0 {

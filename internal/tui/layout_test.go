@@ -190,7 +190,7 @@ func TestEditNameFollowsTheTarget(t *testing.T) {
 		cfg := "STATE_FILE=" + sf + "\nTCP_LOCAL=127.0.0.1:" + p1 + ` name="Local ` + p1 + `"` + "\n"
 		p := newCfg(t, cfg)
 		r := start(t, &App{Path: p, Size: sized})
-		r.wait("local")
+		r.wait("Local " + p1) // the name from the config, not the one the state file still holds
 		r.send("jjjje")
 		r.wait("nothing changes until Save")
 		r.send("\x1b[A" + strings.Repeat("\x7f", len(p1)) + p2 + "\r\r") // Ports, then Name, then Enter checks

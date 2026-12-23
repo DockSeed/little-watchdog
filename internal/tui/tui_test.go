@@ -354,8 +354,8 @@ func TestAdd80(t *testing.T) { // add check: the list, then the short mask of on
 	f := r.frame()
 	rs := check80(t, f)
 	has(t, rs[0], "little-wd  › Status › Add check")
-	has(t, f, "(•) Host", "( ) TCP port", "( ) HTTP(S)", "( ) Ping", "a web address", "is the address reachable",
-		"one address: is it up (Ping or a port), and which TCP ports to watch")
+	has(t, f, "(•) Host", "( ) TCP port", "( ) HTTP(S)", "( ) Ping", "a web page or web interface", "only whether a device is reachable at all",
+		"a device (NAS, Pi, router): is it on, and do its services answer?")
 	lacks(t, f, "tick")
 	r.send("\r") // Host
 	r.wait("Up check  ")
@@ -1209,7 +1209,7 @@ func TestEditCheck(t *testing.T) {
 		p := newCfg(t, "STATE_FILE="+sf+"\n"+c.line+"\nPING_Z=127.0.0.1\n")
 		orig := read(t, p)
 		r := start(t, &App{Path: p, Size: sized})
-		r.wait("nas_ssh")
+		r.wait("NAS ssh") // the name from the config, not the one the state file still holds
 		r.send("jjjjje")  // cpu, memory, disk, temperature, the host, nas_ssh
 		if c.keys == "" { // refused: the file is not touched, the message names it
 			r.wait(c.wait)

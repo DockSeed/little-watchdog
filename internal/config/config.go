@@ -55,6 +55,103 @@ func (s CheckSpec) ID() string { return s.Type + ":" + s.Name }
 // Shown is the name people see: name= if set, else the name from the key.
 func (s CheckSpec) Shown() string { return cmp.Or(s.Label, s.Name) }
 
+// KindWord is a check type in a word people know.
+func KindWord(typ string) string {
+	return cmp.Or(map[string]string{"ping": "ping", "host": "up check", "tcp": "port", "http": "web"}[typ], typ)
+}
+
+// ShortTarget is a target without what must not show: a URL's user info becomes ***@ and its
+// query ?...; anything else is returned as it is.
+func ShortTarget(t string) string {
+	u, err := url.Parse(t)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User == nil && u.RawQuery == "" {
+		return t
+	}
+	s := u.Scheme + "://"
+	if u.User != nil {
+		s += "***@"
+	}
+	s += u.Host + u.EscapedPath()
+	if u.RawQuery != "" {
+		s += "?..."
+	}
+	return s
+}
+
+// The ways to show a check's name, from plain to certain to differ: as given, with its kind,
+// with its address (ShortTarget: no password, no query), with its config key.
+const (
+	nameGiven = iota
+	nameKind
+	nameTarget
+	nameKey
+)
+
+func shownAs(s CheckSpec, how int) string {
+	switch how {
+	case nameKind:
+		return s.Shown() + " (" + KindWord(s.Type) + ")"
+	case nameTarget:
+		return s.Shown() + " (" + ShortTarget(s.Target) + ")"
+	case nameKey:
+		return s.Shown() + " (" + strings.ToUpper(s.Type+"_"+s.Name) + ")"
+	}
+	return s.Shown()
+}
+
+// Names maps the ID of every check to the name people see, and no two checks get the same.
+// Two checks may carry the same name= (the Host form names its ping and its up check after the
+// address). A shared name gets the kind in brackets, "nas.lan (ping)" and "nas.lan (up check)";
+// where the kind is the same too, the address, "Wiki (http://a.lan/)"; and where even that is
+// the same, the config key, which is unique. So the list, little-wd status and an alarm say
+// which check is meant. Only what is shown differs: key, name= and history stay.
+//
+// taken are names in use by something that is no check (the host lines of the list): a check is
+// never shown like one of them either.
+func Names(cs []CheckSpec, taken ...string) map[string]string {
+	how := make([]int, len(cs))
+	for again := true; again; {
+		again = false
+		for _, same := range sharedNames(cs, how, taken) {
+			again = moreExact(how, same) || again
+		}
+	}
+	out := make(map[string]string, len(cs))
+	for i, s := range cs {
+		out[s.ID()] = shownAs(s, how[i])
+	}
+	return out
+}
+
+// sharedNames are the groups of checks (by index) that are shown alike, or like a taken name.
+func sharedNames(cs []CheckSpec, how []int, taken []string) (groups [][]int) {
+	by := map[string][]int{}
+	for i, s := range cs {
+		by[shownAs(s, how[i])] = append(by[shownAs(s, how[i])], i)
+	}
+	for n, g := range by {
+		if len(g) > 1 || slices.Contains(taken, n) {
+			groups = append(groups, g)
+		}
+	}
+	return groups
+}
+
+// moreExact moves the checks of one group to the next way of showing them. A name that already
+// carries an addition moves first, so a name typed by the user ("Wiki (web)") stays as typed
+// when the addition of another check runs into it. It reports whether anything moved; two
+// names with the key cannot be alike, so a group always has something to move.
+func moreExact(how []int, same []int) (moved bool) {
+	added := slices.ContainsFunc(same, func(i int) bool { return how[i] > nameGiven && how[i] < nameKey })
+	for _, i := range same {
+		if how[i] < nameKey && (how[i] > nameGiven || !added) {
+			how[i]++
+			moved = true
+		}
+	}
+	return moved
+}
+
 type Config struct {
 	Token        string
 	ChatID       int64

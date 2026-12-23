@@ -204,3 +204,79 @@ func TestWatchRoundTrip(t *testing.T) {
 		t.Fatal(f.Text())
 	}
 }
+
+// Two checks may carry the same name= (the Host form names its ping and its up check after the
+// address). What people see then says the kind; the specs, and so keys and history, stay.
+func TestNamesTellSharedNamesApart(t *testing.T) {
+	in := "PING_PI=pi.lan name=\"pi.lan\"\nHOST_PI_2=pi.lan:22 name=\"pi.lan\"\nTCP_PI_22=pi.lan:22 name=\"pi.lan:22\"\n" +
+		"HTTP_WIKI=http://pi.lan/ name=\"Wiki\"\nTCP_WIKI_2=pi.lan:80 name=\"Wiki\"\nPING_NAS=nas.lan\n"
+	c, err := Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"ping:pi": "pi.lan (ping)", "host:pi_2": "pi.lan (up check)", "tcp:pi_22": "pi.lan:22",
+		"http:wiki": "Wiki (web)", "tcp:wiki_2": "Wiki (port)", "ping:nas": "nas"}
+	got := Names(c.Checks)
+	if len(got) != len(want) {
+		t.Fatalf("%v", got)
+	}
+	for id, n := range want {
+		if got[id] != n {
+			t.Errorf("%s: %q, want %q", id, got[id], n)
+		}
+	}
+	if c.Checks[0].Shown() != "pi.lan" || c.Checks[0].ID() != "ping:pi" {
+		t.Fatalf("the spec changed: %+v", c.Checks[0])
+	}
+}
+
+// Every shown name is unique in a valid config, whatever names it gives: the kind tells two
+// checks apart, then the address, then the key. A password or a query never shows.
+func TestNamesAreUnique(t *testing.T) {
+	for _, c := range []struct {
+		in    string
+		want  map[string]string // some of the names, by ID
+		taken []string          // names of host lines
+	}{
+		{"HTTP_A=http://a.lan/ name=\"Wiki\"\nHTTP_B=http://b.lan:8080/x name=\"Wiki\"\n",
+			map[string]string{"http:a": "Wiki (http://a.lan/)", "http:b": "Wiki (http://b.lan:8080/x)"}, nil},
+		{"TCP_A=nas.lan:22 name=\"NAS\"\nTCP_B=nas.lan:80 name=\"NAS\"\nPING_C=nas.lan name=\"NAS\"\n",
+			map[string]string{"tcp:a": "NAS (nas.lan:22)", "tcp:b": "NAS (nas.lan:80)", "ping:c": "NAS (ping)"}, nil},
+		{"HTTP_A=http://u:secret1@a.lan/?key=secret2 name=\"Wiki\"\nHTTP_B=http://b.lan/ name=\"Wiki\"\n",
+			map[string]string{"http:a": "Wiki (http://***@a.lan/?...)", "http:b": "Wiki (http://b.lan/)"}, nil},
+		{"HTTP_A=http://u:secret1@a.lan/ name=\"Wiki\"\nHTTP_B=http://u:secret2@a.lan/ name=\"Wiki\"\n", // the address shown is the same
+			map[string]string{"http:a": "Wiki (HTTP_A)", "http:b": "Wiki (HTTP_B)"}, nil},
+		{"HTTP_A=http://a.lan/ name=\"Wiki\"\nTCP_B=a.lan:80 name=\"Wiki\"\nPING_C=a.lan name=\"Wiki (web)\"\n", // a real name like a suffixed one
+			map[string]string{"ping:c": "Wiki (web)", "tcp:b": "Wiki (port)", "http:a": "Wiki (http://a.lan/)"}, nil},
+		{"HTTP_A=http://a.lan/ name=\"W\"\nHTTP_B=http://b.lan/ name=\"W\"\nPING_C=c.lan name=\"W (http://a.lan/)\"\nPING_D=d.lan name=\"W (HTTP_A)\"\n", nil, nil},
+		{"PING_A=a.lan\nPING_B=b.lan name=\"a\"\nHOST_C=a.lan:22 name=\"a (ping)\"\nTCP_D=a.lan:22 name=\"a\"\nTCP_E=a.lan:23 name=\"a\"\n", nil, nil},
+		{"PING_A=pi.lan name=\"pi.lan\"\nTCP_B=pi.lan:22 name=\"pi.lan (ping)\"\nHOST_C=pi.lan:22 name=\"pi.lan\"\n", // like their host line
+			map[string]string{"ping:a": "pi.lan (pi.lan)", "tcp:b": "pi.lan (ping)", "host:c": "pi.lan (up check)"}, []string{"pi.lan"}},
+		{"PING_A=pi.lan name=\"pi.lan\"\nTCP_B=pi.lan:22\n", map[string]string{"ping:a": "pi.lan (ping)", "tcp:b": "b"}, []string{"pi.lan"}},
+	} {
+		cfg, err := Parse(strings.NewReader(c.in))
+		if err != nil {
+			t.Fatalf("%q: %v", c.in, err)
+		}
+		got := Names(cfg.Checks, c.taken...)
+		seen := map[string]string{}
+		for _, n := range c.taken {
+			seen[n] = "a host line"
+		}
+		for _, s := range cfg.Checks {
+			n := got[s.ID()]
+			if other, dup := seen[n]; dup || n == "" || !strings.HasPrefix(n, s.Shown()) {
+				t.Errorf("%q: %s is shown as %q, like %s", c.in, s.ID(), n, other)
+			}
+			seen[n] = s.ID()
+			if strings.Contains(n, "secret") {
+				t.Errorf("%q: %q gives a secret away", c.in, n)
+			}
+		}
+		for id, n := range c.want {
+			if got[id] != n {
+				t.Errorf("%q: %s is %q, want %q", c.in, id, got[id], n)
+			}
+		}
+	}
+}

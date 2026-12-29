@@ -116,6 +116,11 @@
 - The Remove check screen and the System checks screen. `d` removes; the machine checks are lines
   of the list, and `e` on one opens its limit and Check: on or off.
 
+### Security
+
+- Built with Go 1.26.12 instead of 1.26.5. It brings the security fixes the Go standard library got
+  in between, among them in HTTP, TLS and certificate checks.
+
 ## [0.6.2] - 2026-11-06
 
 ### Fixed
